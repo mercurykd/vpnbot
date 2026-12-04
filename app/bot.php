@@ -187,6 +187,9 @@ class Bot
             case preg_match('~^/mainOutbound$~', $this->input['callback'], $m):
                 $this->mainOutbound();
                 break;
+            case preg_match('~^/addHop$~', $this->input['callback'], $m):
+                $this->addHop();
+                break;
             case preg_match('~^/importIps (.+)$~', $this->input['callback'], $m):
                 $this->importIps($m[1]);
                 break;
@@ -7236,6 +7239,54 @@ DNS-over-HTTPS with IP:
         $this->xray();
     }
 
+    public function hopText(string $link): string
+    {
+        if (preg_match('~^(vless://)([^@]{1,6})[^@]*@([^/?]+)~i', $link, $m)) {
+            return $m[1] . $m[2] . '...@' . $m[3];
+        }
+        return 'vless://...';
+    }
+
+    public function addHop()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} " . $this->i18n('enter vless link'),
+            $this->input['message_id'],
+            reply: $this->i18n('enter vless link'),
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message'  => $this->input['message_id'],
+            'start_callback' => $this->input['callback_id'],
+            'callback'       => 'setHop',
+            'args'           => [],
+        ];
+    }
+
+    public function setHop($text)
+    {
+        $pac  = $this->getPacConf();
+        $link = trim((string) $text);
+        if (empty($link) || preg_match('~^(0|off|-)$~i', $link)) {
+            unset($pac['hop']);
+            $this->setPacConf($pac);
+            $this->xray();
+            return;
+        }
+        if (empty($this->parseVlessLink($link))) {
+            $this->send(
+                $this->input['chat'],
+                "@{$this->input['username']} " . $this->i18n('invalid vless link'),
+                $this->input['message_id'],
+            );
+            $this->xray();
+            return;
+        }
+        $pac['hop'] = $link;
+        $this->setPacConf($pac);
+        $this->xray();
+    }
+
     public function getBytes($bytes)
     {
         $t = [
@@ -7282,6 +7333,12 @@ DNS-over-HTTPS with IP:
             [
                 'text'          => $this->i18n('main outbound name: ') . ($p['outbound'] ?? 'proxy'),
                 'callback_data' => '/mainOutbound',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('dialer') . ': ' . (!empty($p['hop']) ? $this->hopText($p['hop']) : $this->i18n('off')),
+                'callback_data' => '/addHop',
             ],
         ];
         $data[] = [
@@ -8249,6 +8306,386 @@ DNS-over-HTTPS with IP:
         require __DIR__ . '/subscription.php';
     }
 
+    public function parseVlessLink(string $link)
+    {
+        $link = trim($link);
+        if (!preg_match('~^vless://~i', $link)) {
+            return null;
+        }
+        $parts = parse_url($link);
+        if (empty($parts['scheme']) || empty($parts['host']) || empty($parts['user'])) {
+            return null;
+        }
+        $uuid = urldecode($parts['user']);
+        if (empty($uuid)) {
+            return null;
+        }
+        $q      = [];
+        parse_str($parts['query'] ?? '', $q);
+        $asBool = fn($v) => in_array(strtolower((string) $v), ['1', 'true', 'yes'], true);
+        $n      = [
+            'uuid'       => $uuid,
+            'host'       => $parts['host'],
+            'port'       => (int) ($parts['port'] ?? 443),
+            'flow'       => (string) ($q['flow'] ?? ''),
+            'security'   => strtolower((string) ($q['security'] ?? 'none')),
+            'encryption' => (string) ($q['encryption'] ?? 'none'),
+            'network'    => strtolower((string) ($q['type'] ?? 'tcp')),
+            'sni'        => (string) ($q['sni'] ?? ($q['peer'] ?? '')),
+            'fp'         => (string) ($q['fp'] ?? 'chrome'),
+            'pbk'        => (string) ($q['pbk'] ?? ''),
+            'sid'        => (string) ($q['sid'] ?? ''),
+            'spx'        => (string) ($q['spx'] ?? ''),
+            'path'       => (string) ($q['path'] ?? ''),
+            'headerhost' => (string) ($q['host'] ?? ''),
+            'service'    => (string) ($q['serviceName'] ?? ''),
+            'mode'       => (string) ($q['mode'] ?? ''),
+            'alpn'       => array_values(array_filter(array_map('trim', explode(',', (string) ($q['alpn'] ?? ''))))),
+            'insecure'   => $asBool($q['allowInsecure'] ?? ($q['insecure'] ?? 0)),
+        ];
+        if (empty($n['port']) || !in_array($n['network'], ['tcp', 'ws', 'grpc', 'xhttp'], true)) {
+            return null;
+        }
+        if (!in_array($n['security'], ['tls', 'reality'], true)) {
+            return null;
+        }
+        if ($n['security'] === 'reality' && (empty($n['pbk']) || empty($n['sni']))) {
+            return null;
+        }
+        if (empty($n['sni'])) {
+            $n['sni'] = $n['headerhost'] ?: $n['host'];
+        }
+        return $n;
+    }
+
+    public function hopOutbound(array $n, string $type, string $tag = 'hop')
+    {
+        switch ($type) {
+            case 'v2ray':
+                return $this->hopOutboundXray($n, $tag);
+            case 'sing':
+                return $this->hopOutboundSing($n, $tag);
+            case 'clash':
+                return $this->hopOutboundClash($n, $tag);
+        }
+    }
+
+    public function hopOutboundXray(array $n, string $tag = 'hop'): array
+    {
+        $user = [
+            'id'         => $n['uuid'],
+            'encryption' => $n['encryption'] ?: 'none',
+        ];
+        if (!empty($n['flow'])) {
+            $user['flow'] = $n['flow'];
+        }
+        $stream = [
+            'network'  => $n['network'],
+            'security' => $n['security'],
+        ];
+        switch ($n['network']) {
+            case 'ws':
+                $stream['wsSettings'] = ['path' => $n['path'] ?: '/'];
+                if (!empty($n['headerhost'])) {
+                    $stream['wsSettings']['host'] = $n['headerhost'];
+                }
+                break;
+            case 'grpc':
+                $stream['grpcSettings'] = ['serviceName' => $n['service']];
+                break;
+            case 'xhttp':
+                $stream['xhttpSettings'] = ['path' => $n['path'] ?: '/', 'mode' => $n['mode'] ?: 'auto'];
+                if (!empty($n['headerhost'])) {
+                    $stream['xhttpSettings']['host'] = $n['headerhost'];
+                }
+                break;
+        }
+        switch ($n['security']) {
+            case 'reality':
+                $stream['realitySettings'] = [
+                    'serverName'  => $n['sni'] ?: $n['host'],
+                    'fingerprint' => $n['fp'] ?: 'chrome',
+                    'publicKey'   => $n['pbk'],
+                    'shortId'     => $n['sid'],
+                    'spiderX'     => $n['spx'],
+                ];
+                break;
+            case 'tls':
+                $stream['tlsSettings'] = [
+                    'serverName'    => $n['sni'] ?: $n['host'],
+                    'fingerprint'   => $n['fp'] ?: 'chrome',
+                    'allowInsecure' => $n['insecure'],
+                ];
+                if (!empty($n['alpn'])) {
+                    $stream['tlsSettings']['alpn'] = $n['alpn'];
+                }
+                break;
+        }
+        return [
+            'tag'            => $tag,
+            'protocol'       => 'vless',
+            'settings'       => [
+                'vnext' => [
+                    [
+                        'address' => $n['host'],
+                        'port'    => $n['port'],
+                        'users'   => [$user],
+                    ],
+                ],
+            ],
+            'streamSettings' => $stream,
+        ];
+    }
+
+    public function hopOutboundSing(array $n, string $tag = 'hop'): array
+    {
+        $out = [
+            'type'        => 'vless',
+            'tag'         => $tag,
+            'server'      => $n['host'],
+            'server_port' => $n['port'],
+            'uuid'        => $n['uuid'],
+        ];
+        if (!empty($n['flow'])) {
+            $out['flow'] = $n['flow'];
+        }
+        if (in_array($n['security'], ['tls', 'reality'], true)) {
+            $tls = [
+                'enabled'     => true,
+                'server_name' => $n['sni'] ?: $n['host'],
+                'insecure'    => $n['insecure'],
+            ];
+            if (!empty($n['fp'])) {
+                $tls['utls'] = ['enabled' => true, 'fingerprint' => $n['fp']];
+            }
+            if (!empty($n['alpn'])) {
+                $tls['alpn'] = $n['alpn'];
+            }
+            if ($n['security'] === 'reality') {
+                $tls['reality'] = [
+                    'enabled'    => true,
+                    'public_key' => $n['pbk'],
+                    'short_id'   => $n['sid'],
+                ];
+            }
+            $out['tls'] = $tls;
+        }
+        if ($n['network'] !== 'tcp') {
+            $transport = ['type' => $n['network']];
+            switch ($n['network']) {
+                case 'ws':
+                    if (!empty($n['path'])) {
+                        $transport['path'] = $n['path'];
+                    }
+                    if (!empty($n['headerhost'])) {
+                        $transport['headers'] = ['Host' => $n['headerhost']];
+                    }
+                    break;
+                case 'grpc':
+                    $transport['service_name'] = $n['service'];
+                    break;
+                case 'xhttp':
+                    if (!empty($n['path'])) {
+                        $transport['path'] = $n['path'];
+                    }
+                    if (!empty($n['headerhost'])) {
+                        $transport['host'] = $n['headerhost'];
+                    }
+                    if (!empty($n['mode'])) {
+                        $transport['mode'] = $n['mode'];
+                    }
+                    break;
+            }
+            $out['transport'] = $transport;
+        }
+        return $out;
+    }
+
+    public function hopOutboundClash(array $n, string $tag = 'hop'): array
+    {
+        $proxy = [
+            'name'    => $tag,
+            'type'    => 'vless',
+            'server'  => $n['host'],
+            'port'    => $n['port'],
+            'uuid'    => $n['uuid'],
+            'network' => $n['network'],
+            'udp'     => true,
+        ];
+        if (!empty($n['flow'])) {
+            $proxy['flow'] = $n['flow'];
+        }
+        if (in_array($n['security'], ['tls', 'reality'], true)) {
+            $proxy['tls']                = true;
+            $proxy['servername']         = $n['sni'] ?: $n['host'];
+            $proxy['client-fingerprint'] = $n['fp'] ?: 'chrome';
+            if (!empty($n['alpn'])) {
+                $proxy['alpn'] = $n['alpn'];
+            }
+            if ($n['insecure']) {
+                $proxy['skip-cert-verify'] = true;
+            }
+            if ($n['security'] === 'reality') {
+                $proxy['reality-opts'] = [
+                    'public-key' => $n['pbk'],
+                    'short-id'   => $n['sid'],
+                ];
+            }
+        }
+        switch ($n['network']) {
+            case 'ws':
+                $proxy['ws-opts'] = [];
+                if (!empty($n['path'])) {
+                    $proxy['ws-opts']['path'] = $n['path'];
+                }
+                if (!empty($n['headerhost'])) {
+                    $proxy['ws-opts']['headers'] = ['Host' => $n['headerhost']];
+                }
+                break;
+            case 'grpc':
+                $proxy['grpc-opts'] = ['grpc-service-name' => $n['service']];
+                break;
+            case 'xhttp':
+                $proxy['xhttp-opts'] = [];
+                if (!empty($n['path'])) {
+                    $proxy['xhttp-opts']['path'] = $n['path'];
+                }
+                if (!empty($n['headerhost'])) {
+                    $proxy['xhttp-opts']['host'] = $n['headerhost'];
+                }
+                if (!empty($n['mode'])) {
+                    $proxy['xhttp-opts']['mode'] = $n['mode'];
+                }
+                break;
+        }
+        return $proxy;
+    }
+
+    public function applyHop(array $c, ?int $index, array $pac, string $type, string $mode): array
+    {
+        $usesHop = str_contains(json_encode($c) ?: '', '~hop~');
+        $hopNode = empty($pac['hop']) ? null : $this->parseVlessLink($pac['hop']);
+
+        // шаблон сам решает, где применять диалер - через тег ~hop~
+        if ($usesHop) {
+            if (empty($hopNode)) {
+                return $this->stripHop($c, $mode);
+            }
+            $tag = $this->hopTag($c, $mode);
+            if (empty($hop = $this->hopOutbound($hopNode, $type, $tag))) {
+                return $this->stripHop($c, $mode);
+            }
+            return $this->injectHop($c, $mode, $tag, $hop);
+        }
+
+        // шаблоны без ~hop~: диалер вешается на основной outbound
+        $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
+        $name = $mode == 'cl' ? 'name' : 'tag';
+        if ($index === null || empty($hopNode) || in_array('hop', array_column($c[$key] ?? [], $name), true)) {
+            return $c;
+        }
+        if (empty($hop = $this->hopOutbound($hopNode, $type, 'hop')) || !isset($c[$key][$index])) {
+            return $c;
+        }
+        $c[$key][] = $hop;
+        switch ($mode) {
+            case 's':
+                $c['outbounds'][$index]['streamSettings']['sockopt']['dialerProxy'] = 'hop';
+                break;
+            case 'si':
+                $c['outbounds'][$index]['detour'] = 'hop';
+                break;
+            case 'cl':
+                $c['proxies'][$index]['dialer-proxy'] = 'hop';
+                break;
+        }
+        return $c;
+    }
+
+    public function hopTag(array $c, string $mode): string
+    {
+        $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
+        $name = $mode == 'cl' ? 'name' : 'tag';
+        $used = array_column($c[$key] ?? [], $name);
+        $tag  = 'hop';
+        $i    = 1;
+        while (in_array($tag, $used, true)) {
+            $tag = 'hop' . (++$i);
+        }
+        return $tag;
+    }
+
+    public function injectHop(array $c, string $mode, string $tag, array $hop): array
+    {
+        $c    = json_decode(str_replace('~hop~', $tag, json_encode($c)), true);
+        $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
+        $name = $mode == 'cl' ? 'name' : 'tag';
+        foreach ($c[$key] ?? [] as $k => $v) {
+            if (($v[$name] ?? '') === $tag) {
+                $c[$key][$k] = $hop;
+                return $c;
+            }
+        }
+        $c[$key][] = $hop;
+        return $c;
+    }
+
+    public function stripHop(array $c, string $mode): array
+    {
+        $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
+        $name = $mode == 'cl' ? 'name' : 'tag';
+        foreach ($c[$key] ?? [] as $k => $v) {
+            if (($v[$name] ?? '') === '~hop~') {
+                unset($c[$key][$k]);
+                continue;
+            }
+            if (($v['streamSettings']['sockopt']['dialerProxy'] ?? '') === '~hop~') {
+                unset($c[$key][$k]['streamSettings']['sockopt']['dialerProxy']);
+                if (empty($c[$key][$k]['streamSettings']['sockopt'])) {
+                    unset($c[$key][$k]['streamSettings']['sockopt']);
+                }
+            }
+            if (($v['detour'] ?? '') === '~hop~') {
+                unset($c[$key][$k]['detour']);
+            }
+            if (($v['dialer-proxy'] ?? '') === '~hop~') {
+                unset($c[$key][$k]['dialer-proxy']);
+            }
+        }
+        if (!empty($c[$key])) {
+            $c[$key] = array_values($c[$key]);
+        }
+        foreach ($c['proxy-groups'] ?? [] as $k => $g) {
+            if (!empty($g['proxies'])) {
+                $proxies                          = array_values(array_diff($g['proxies'], ['~hop~']));
+                $c['proxy-groups'][$k]['proxies'] = $proxies ?: ['DIRECT'];
+            }
+        }
+        foreach ($c['route']['rules'] ?? [] as $k => $r) {
+            if (($r['outbound'] ?? '') === '~hop~') {
+                unset($c['route']['rules'][$k]);
+            }
+        }
+        if (!empty($c['route']['rules'])) {
+            $c['route']['rules'] = array_values($c['route']['rules']);
+        }
+        foreach ($c['routing']['rules'] ?? [] as $k => $r) {
+            if (($r['outboundTag'] ?? '') === '~hop~' || ($r['balancerTag'] ?? '') === '~hop~') {
+                unset($c['routing']['rules'][$k]);
+            }
+        }
+        if (!empty($c['routing']['rules'])) {
+            $c['routing']['rules'] = array_values($c['routing']['rules']);
+        }
+        foreach ($c['routing']['balancers'] ?? [] as $k => $b) {
+            if (!empty($b['selector'])) {
+                $selector                        = array_values(array_diff($b['selector'], ['~hop~']));
+                $c['routing']['balancers'][$k]['selector'] = $selector ?: ['direct'];
+            }
+        }
+        return json_decode(str_replace('~hop~', $mode == 'cl' ? 'DIRECT' : 'direct', json_encode($c)), true);
+    }
+
     public function subscription($return = false)
     {
         switch ($_GET['t']) {
@@ -8608,6 +9045,7 @@ DNS-over-HTTPS with IP:
                 }
                 break;
         }
+        $c = $this->applyHop($c, $index ?? null, $pac, $type, $_GET['t']);
         $c = json_decode($this->replaceTags(json_encode($c), [
             '"~pac~"'        => json_encode(array_keys(array_filter($pac['includelist'] ?: []))),
             '"~block~"'      => json_encode(array_keys(array_filter($pac['blocklist'] ?: []))),
@@ -9960,6 +10398,17 @@ DNS-over-HTTPS with IP:
         }
     }
 
+    // xray печатает ключи по-разному: "Private key/Public key" (старые версии),
+    // "PrivateKey/Password" (v25) и "PrivateKey/Password (PublicKey)" (v26+)
+    public function parseX25519($out)
+    {
+        $out     = (string) $out;
+        $private = preg_match('~^Private\s?Key:\s*(\S+)~mi', $out, $m) ? $m[1] : '';
+        $public  = preg_match('~^(?:Password(?:\s*\(\s*Public\s?Key\s*\))?|Public\s?Key):\s*(\S+)~mi', $out, $m) ? $m[1] : '';
+
+        return [$private, $public];
+    }
+
     public function changeTransport($transport)
     {
         $p = $this->getPacConf();
@@ -9975,14 +10424,33 @@ DNS-over-HTTPS with IP:
         $p['reality']['shortId']     = $x['inbounds'][0]['streamSettings']['realitySettings']['shortIds'][0] ?? $p['reality']['shortId'];
 
         if (empty($p['xray'])) {
-            $shortId = trim($this->dockerExecOut('openssl rand -hex 8', 'xr'));
-            $keys    = $this->dockerExecOut('xray x25519', 'xr');
-            // разные версии xray печатают PrivateKey/Public key и Password
-            $private = preg_match('~^Private\s?Key:\s*(\S+)~mi', $keys, $m) ? $m[1] : '';
-            $public  = preg_match('~^(?:Password|Public\s?Key):\s*(\S+)~mi', $keys, $m) ? $m[1] : '';
-            $p['xray'] = $public;
-            $p['reality']['shortId']    = $shortId;
-            $p['reality']['privateKey'] = $private;
+            $keys   = '';
+            $public = '';
+
+            // приватный ключ уже сохранен — выводим из него публичный, чтобы не менять пару и не ломать выданные ссылки
+            if (!empty($p['reality']['privateKey'])) {
+                $keys = $this->dockerExecOut('xray x25519 -i ' . escapeshellarg($p['reality']['privateKey']), 'xr');
+                [, $public] = $this->parseX25519($keys);
+            }
+
+            // не вышло — генерируем новую пару (старые ссылки и так были нерабочими: в pbk подставлялась пустая строка)
+            if (empty($public)) {
+                $keys = $this->dockerExecOut('xray x25519', 'xr');
+                [$private, $public] = $this->parseX25519($keys);
+                if (!empty($private) && !empty($public)) {
+                    $p['reality']['privateKey'] = $private;
+                    $p['reality']['shortId']    = trim($this->dockerExecOut('openssl rand -hex 8', 'xr'));
+                } else {
+                    $public = '';
+                }
+            }
+
+            // пустой ключ в pac.json не пишем — иначе ссылка и подписки уйдут без pbk
+            if (empty($public)) {
+                $this->dockerExecError('xr', 'xray x25519', "can not parse public key from: {$keys}");
+            } else {
+                $p['xray'] = $public;
+            }
         }
 
 
@@ -10018,11 +10486,11 @@ DNS-over-HTTPS with IP:
                         "maxClientVer" => "",
                         "maxTimeDiff"  => 0,
                         "minClientVer" => "",
-                        "privateKey"   => $p['reality']['privateKey'],
+                        "privateKey"   => ($p['reality']['privateKey'] ?? '') ?: ($x['inbounds'][0]['streamSettings']['realitySettings']['privateKey'] ?? ''),
                         "serverNames"  => [
                             $p['reality']['domain'] ?: $x['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0]
                         ],
-                        "shortIds" => [$p['reality']['shortId']] ?: $x['inbounds'][0]['streamSettings']['realitySettings']['shortIds'][0],
+                        "shortIds" => [$p['reality']['shortId'] ?: ($x['inbounds'][0]['streamSettings']['realitySettings']['shortIds'][0] ?? '')],
                         "show"     => false,
                         "xver"     => 0
                     ],

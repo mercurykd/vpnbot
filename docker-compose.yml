@@ -345,7 +345,7 @@ services:
                 ipv4_address: 10.10.0.8
         logging: *default-logging
     xr:
-        image: mercurykd/vpnbot-xr:1.8
+        image: mercurykd/vpnbot-xr:1.9
         build:
             dockerfile: dockerfile/xray.dockerfile
             args:

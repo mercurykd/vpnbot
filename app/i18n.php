@@ -405,6 +405,18 @@ $i = [
         'en' => 'restart',
         'ru' => 'перезагрузка',
     ],
+    'dialer'  => [
+        'en' => 'dialer',
+        'ru' => 'диалер',
+    ],
+    'enter vless link'  => [
+        'en' => "send transit link vless://uuid@host:port?type=tcp&security=reality&pbk=...&sid=...&sni=...#name\n(0 - disable)",
+        'ru' => "пришлите ссылку транзита vless://uuid@host:port?type=tcp&security=reality&pbk=...&sid=...&sni=...#name\n(0 - отключить)",
+    ],
+    'invalid vless link'  => [
+        'en' => 'invalid vless link (uuid@host:port needed, security=tls or reality, for reality - pbk and sni)',
+        'ru' => 'некорректная vless-ссылка (нужны uuid@host:port, security=tls или reality, для reality - pbk и sni)',
+    ],
 ];
 
 if (file_exists(__DIR__ . '/i18n.override.php')) {
