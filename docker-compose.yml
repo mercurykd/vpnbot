@@ -4,6 +4,11 @@ x-logging:
       options:
           max-size: "200k"
           max-file: "10"
+x-ulimits:
+      &default-ulimits
+      nofile:
+          soft: 65535
+          hard: 65535
 
 networks:
     default:
@@ -57,6 +62,7 @@ services:
             default:
                 ipv4_address: 10.10.0.10
         logging: *default-logging
+        ulimits: *default-ulimits
     ng:
         image: mercurykd/vpnbot-ng:1.3
         build:
@@ -91,6 +97,7 @@ services:
             xray:
                 ipv4_address: 10.10.1.2
         logging: *default-logging
+        ulimits: *default-ulimits
         depends_on:
             php:
                 condition: service_healthy
@@ -154,6 +161,7 @@ services:
         extra_hosts:
             - "host.docker.internal:host-gateway"
         logging: *default-logging
+        ulimits: *default-ulimits
         healthcheck:
             test: ["CMD", "/bin/sh", "/check_file.sh"]
             interval: 5s
@@ -197,6 +205,7 @@ services:
             default:
                 ipv4_address: 10.10.0.15
         logging: *default-logging
+        ulimits: *default-ulimits
         depends_on:
             - up
             - ng
@@ -213,7 +222,7 @@ services:
             - dnstt
             - hy
     wg:
-        image: mercurykd/vpnbot-wg:1.7
+        image: mercurykd/vpnbot-wg:1.8
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -248,8 +257,9 @@ services:
             default:
                 ipv4_address: 10.10.0.4
         logging: *default-logging
+        ulimits: *default-ulimits
     wg1:
-        image: mercurykd/vpnbot-wg:1.7
+        image: mercurykd/vpnbot-wg:1.8
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -284,6 +294,7 @@ services:
             default:
                 ipv4_address: 10.10.0.14
         logging: *default-logging
+        ulimits: *default-ulimits
     ad:
         image: mercurykd/vpnbot-ad:1.4
         build:
@@ -317,6 +328,7 @@ services:
             - NET_ADMIN
         entrypoint: ["/bin/sh", "/start_ad.sh"]
         logging: *default-logging
+        ulimits: *default-ulimits
     tg:
         image: mercurykd/vpnbot-tg:1.4
         build:
@@ -344,6 +356,7 @@ services:
             default:
                 ipv4_address: 10.10.0.8
         logging: *default-logging
+        ulimits: *default-ulimits
     xr:
         image: mercurykd/vpnbot-xr:1.9
         build:
@@ -373,8 +386,9 @@ services:
             xray:
                 ipv4_address: 10.10.1.9
         logging: *default-logging
+        ulimits: *default-ulimits
     oc:
-        image: mercurykd/vpnbot-oc:1.3
+        image: mercurykd/vpnbot-oc:1.4
         build:
             dockerfile: dockerfile/ocserv.dockerfile
             args:
@@ -404,6 +418,7 @@ services:
             default:
                 ipv4_address: 10.10.0.11
         logging: *default-logging
+        ulimits: *default-ulimits
     np:
         image: mercurykd/vpnbot-np:1.4
         build:
@@ -433,8 +448,9 @@ services:
             default:
                 ipv4_address: 10.10.0.12
         logging: *default-logging
+        ulimits: *default-ulimits
     wp:
-        image: mercurykd/vpnbot-wg:1.7
+        image: mercurykd/vpnbot-wg:1.8
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -467,6 +483,65 @@ services:
             default:
                 ipv4_address: 10.10.0.13
         logging: *default-logging
+        ulimits: *default-ulimits
+    turn:
+        image: mercurykd/vpnbot-turn:1.0
+        build:
+            dockerfile: dockerfile/turn.dockerfile
+            args:
+                image: ${IMAGE}
+        volumes:
+            - ./config/.profile:/root/.ashrc:ro
+            - ./config:/config
+            - ./logs/:/logs/
+            - ./scripts/start_turn.sh:/start_turn.sh
+        # клиент ходит в TURN-серверы VK, а они шлют DTLS на этот UDP-порт
+        ports:
+            - 56000:56000/udp
+        hostname: turn
+        container_name: turn-${VER}
+        depends_on:
+            php:
+                condition: service_healthy
+            wg:
+                condition: service_started
+        env_file:
+            - path: ./.env
+              required: true # default
+            - path: ./override.env
+              required: false
+        stop_grace_period: 1s
+        command: ["/bin/sh", "/start_turn.sh"]
+        networks:
+            default:
+                ipv4_address: 10.10.0.18
+        logging: *default-logging
+        ulimits: *default-ulimits
+    call:
+        image: mercurykd/vpnbot-call:1.0
+        build:
+            dockerfile: dockerfile/call.dockerfile
+        volumes:
+            - ./config:/config
+            - ./logs/:/logs/
+            - ./scripts/start_call.sh:/start_call.sh
+        hostname: call
+        container_name: call-${VER}
+        depends_on:
+            php:
+                condition: service_healthy
+        env_file:
+            - path: ./.env
+              required: true # default
+            - path: ./override.env
+              required: false
+        stop_grace_period: 1s
+        command: ["/bin/sh", "/start_call.sh"]
+        networks:
+            default:
+                ipv4_address: 10.10.0.19
+        logging: *default-logging
+        ulimits: *default-ulimits
     proxy:
         image: mercurykd/vpnbot-ss:1.3
         build:
@@ -495,6 +570,7 @@ services:
         stop_grace_period: 1s
         command: ["/bin/sh", "/start_proxy.sh"]
         logging: *default-logging
+        ulimits: *default-ulimits
     ss:
         image: mercurykd/vpnbot-ss:1.3
         build:
@@ -521,6 +597,7 @@ services:
             default:
                 ipv4_address: 10.10.0.6
         logging: *default-logging
+        ulimits: *default-ulimits
     dnstt:
         image: mercurykd/vpnbot-dnstt:1.1
         build:
@@ -549,6 +626,7 @@ services:
             default:
                 ipv4_address: 10.10.0.16
         logging: *default-logging
+        ulimits: *default-ulimits
     hy:
         image: mercurykd/vpnbot-hysteria:1.0
         build:
@@ -577,3 +655,4 @@ services:
             default:
                 ipv4_address: 10.10.0.17
         logging: *default-logging
+        ulimits: *default-ulimits

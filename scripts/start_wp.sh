@@ -4,18 +4,9 @@ set -e
 WGCF_DIR="/etc/warp"
 WGCF_CONF="$WGCF_DIR/wgcf-profile.conf"
 WGCF_V4="$WGCF_DIR/wgcf-profile-v4.conf"
-WGCF_NEW="$WGCF_DIR/wgcf-profile.new"
 WGCF_TOML="$WGCF_DIR/wgcf-account.toml"
 SOCKS_PORT="${SOCKS_PORT:-1080}"
-
-# IPv6 есть не в каждом окружении (ядро, ip6tables, docker) — тогда поднимаем туннель только по IPv4
-ipv6_available() {
-    [ -f /proc/sys/net/ipv6/conf/all/disable_ipv6 ] || return 1
-    [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6)" = "0" ] || return 1
-    ip -6 route show >/dev/null 2>&1 || return 1
-    ip6tables -L -n >/dev/null 2>&1 || return 1
-    return 0
-}
+WARP_TRACE="https://1.1.1.1/cdn-cgi/trace"
 
 WARP_LICENSE_KEY=$(cat /config/pac.json | jq -r '.warp // empty')
 
@@ -38,32 +29,41 @@ if [ ! -f "$WGCF_CONF" ]; then
     wgcf generate
 fi
 
-# профиль на томе мог остаться от старой версии скрипта, где IPv6 вырезался — восстанавливаем из того же аккаунта
-if ipv6_available && [ -f "$WGCF_TOML" ] && ! grep -q '^Address[[:space:]]*=.*:' "$WGCF_CONF"; then
-    echo "[warp] Restoring IPv6 in the profile..."
-    if (umask 077; wgcf generate -p "$WGCF_NEW") >/dev/null 2>&1 && grep -q '^\[Interface\]' "$WGCF_NEW"; then
-        mv "$WGCF_NEW" "$WGCF_CONF"
-    else
-        echo "[warp] profile regeneration failed, staying on IPv4 only"
-    fi
-    rm -f "$WGCF_NEW"
-fi
+# WARP работаем ТОЛЬКО по IPv4: IPv6 в туннеле на большинстве VPS недоступен (пакеты уходят
+# в никуда, а Go/curl по умолчанию выбирают AAAA и висят до таймаута). IPv4 полностью
+# покрывает задачи, а IPv6-маршрут только вредит. Вернуть IPv6: убрать фильтрацию ниже.
+v4_profile() {
+    (umask 077; grep -v -e '^Address[[:space:]]*=.*:' -e '^AllowedIPs[[:space:]]*=.*::' "$WGCF_CONF" > "$WGCF_V4") || true
+}
 
 # wg-quick в контейнере не может управлять /etc/resolv.conf: Docker монтирует его сам,
 # resolvconf падает с "signature mismatch" и wg-quick откатывает интерфейс (exit 1).
 # поэтому выкидываем DNS из профиля — microsocks и socks5 не требуют DNS на интерфейсе.
 echo "[warp] Stripping DNS from profile..."
 sed -i '/^DNS.*=/d' "$WGCF_CONF"
+v4_profile
 
-echo "[warp] Starting WireGuard (WARP)..."
-if ipv6_available && wg-quick up "$WGCF_CONF"; then
-    echo "[warp] tunnel is up (IPv4 + IPv6)"
+# снимаем возможный интерфейс от прошлого запуска (имя = basename конфига)
+wg-quick down "$WGCF_CONF" >/dev/null 2>&1 || true
+wg-quick down "$WGCF_V4" >/dev/null 2>&1 || true
+
+echo "[warp] Starting WireGuard (WARP, IPv4 only)..."
+wg-quick up "$WGCF_V4"
+
+# контрольная проба: curl -4 (без DNS и без AAAA, жёсткие таймауты); wget — если curl ещё нет в образе
+fetch_trace() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -4 -s --connect-timeout 4 --max-time 8 "$WARP_TRACE"
+    else
+        wget -q -O - -T 8 "$WARP_TRACE"
+    fi
+}
+
+trace=$(fetch_trace || true)
+if printf '%s' "$trace" | grep -q 'warp=on'; then
+    echo "[warp] IPv4 egress OK: $(printf '%s' "$trace" | grep -E '^(ip|loc)=' | tr '\n' ' ')"
 else
-    # запасной профиль без IPv6 собираем на каждом старте, чтобы IPv6 включился сам, когда станет доступен
-    echo "[warp] IPv6 is unavailable in the tunnel, falling back to IPv4 only"
-    wg-quick down "$WGCF_CONF" >/dev/null 2>&1 || true
-    (umask 077; grep -v -e '^Address[[:space:]]*=.*:' -e '^AllowedIPs[[:space:]]*=.*::' "$WGCF_CONF" > "$WGCF_V4") || true
-    wg-quick up "$WGCF_V4"
+    echo "[warp] WARNING: no IPv4 egress through WARP (endpoint blocked or handshake failed)"
 fi
 
 echo "[warp] Starting microsocks on port $SOCKS_PORT..."

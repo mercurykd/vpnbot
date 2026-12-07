@@ -34,6 +34,10 @@ class Bot
     public $admin;
     public $ports;
     public $containers = [];
+    // тег sing-box селектора для внешних аутбаундов, правила переключаются в конце генерации
+    public $extPending = [];
+    // карта "ссылка внешнего аутбаунда => тег/имя в текущем конфиге" (для маршрутов по спискам)
+    public $extTags = [];
 
     public function __construct($key, $i18n)
     {
@@ -72,6 +76,7 @@ class Bot
             'tg'    => '443',
             'ad'    => '853',
             'dnstt' => '53/udp',
+            'turn'  => '56000/udp',
         ];
     }
 
@@ -321,6 +326,80 @@ class Bot
                 break;
             case preg_match('~^/adguardChBr$~', $this->input['callback'], $m):
                 $this->adguardChBr();
+                break;
+            case preg_match('~^/checks$~', $this->input['callback'], $m):
+                $this->checks();
+                break;
+            case preg_match('~^/turn$~', $this->input['callback'], $m):
+                $this->turnMenu();
+                break;
+            case preg_match('~^/turnDevice (\d+)$~', $this->input['callback'], $m):
+                $this->turnDevice($m[1]);
+                break;
+            case preg_match('~^/turnDevAdd$~', $this->input['callback'], $m):
+                $this->turnDevAdd();
+                break;
+            case preg_match('~^/turnDevLink (\d+)$~', $this->input['callback'], $m):
+                $this->turnDevLink($m[1]);
+                break;
+            case preg_match('~^/turnDevName (\d+)$~', $this->input['callback'], $m):
+                $this->turnDevName($m[1]);
+                break;
+            case preg_match('~^/turnDevDel (\d+)$~', $this->input['callback'], $m):
+                $this->turnDevDel($m[1]);
+                break;
+            case preg_match('~^/turnConfShow (\d+)$~', $this->input['callback'], $m):
+                $this->turnConfShow($m[1]);
+                break;
+            case preg_match('~^/turnQr (\d+)$~', $this->input['callback'], $m):
+                $this->turnQr($m[1]);
+                break;
+            case preg_match('~^/turnMode (wg|vless)$~', $this->input['callback'], $m):
+                $this->turnSetMode($m[1]);
+                break;
+            case preg_match('~^/turnRestart$~', $this->input['callback'], $m):
+                $this->turnConf();
+                $this->turnMenu();
+                break;
+            case preg_match('~^/turnHelp$~', $this->input['callback'], $m):
+                $this->turnHelp();
+                break;
+            case preg_match('~^/call$~', $this->input['callback'], $m):
+                $this->callMenu();
+                break;
+            case preg_match('~^/callDevice (\d+)$~', $this->input['callback'], $m):
+                $this->callDevice($m[1]);
+                break;
+            case preg_match('~^/callDevAdd$~', $this->input['callback'], $m):
+                $this->callDevAdd();
+                break;
+            case preg_match('~^/callDevName (\d+)$~', $this->input['callback'], $m):
+                $this->callDevName($m[1]);
+                break;
+            case preg_match('~^/callDevLink (\d+)$~', $this->input['callback'], $m):
+                $this->callDevLink($m[1]);
+                break;
+            case preg_match('~^/callDevDel (\d+)$~', $this->input['callback'], $m):
+                $this->callDevDel($m[1]);
+                break;
+            case preg_match('~^/callQr (\d+)$~', $this->input['callback'], $m):
+                $this->callQr($m[1]);
+                break;
+            case preg_match('~^/callPlatform (' . implode('|', $this->callPlatforms()) . ')$~', $this->input['callback'], $m):
+                $this->callSetPlatform($m[1]);
+                break;
+            case preg_match('~^/callCookies$~', $this->input['callback'], $m):
+                $this->callCookies();
+                break;
+            case preg_match('~^/callExternal$~', $this->input['callback'], $m):
+                $this->callSetExternal();
+                break;
+            case preg_match('~^/callRestart$~', $this->input['callback'], $m):
+                $this->callConf();
+                $this->callMenu();
+                break;
+            case preg_match('~^/callHelp$~', $this->input['callback'], $m):
+                $this->callHelp();
                 break;
             case preg_match('~^/mtproto$~', $this->input['callback'], $m):
                 $this->mtproto();
@@ -599,6 +678,9 @@ class Bot
             case preg_match('~^/qrMtproto$~', $this->input['callback'], $m):
                 $this->qrMtproto();
                 break;
+            case preg_match('~^/tgStats$~', $this->input['callback'], $m):
+                $this->tgStats();
+                break;
             case preg_match('~^/delupstream (\d+)$~', $this->input['callback'], $m):
                 $this->delupstream($m[1]);
                 break;
@@ -637,6 +719,9 @@ class Bot
                 break;
             case preg_match('~^/warp$~', $this->input['callback'], $m):
                 $this->warp();
+                break;
+            case preg_match('~^/warpGen$~', $this->input['callback'], $m):
+                $this->warpGen();
                 break;
             case preg_match('~^/warpPlus$~', $this->input['callback'], $m):
                 $this->warpPlus();
@@ -682,6 +767,24 @@ class Bot
                 break;
             case preg_match('~^/xtlsrulesset(?: (\d+))?$~', $this->input['callback'], $m):
                 $this->xtlsrulesset(($m[1] ?? 0) ?: 0);
+                break;
+            case preg_match('~^/xtlsexternal(?: (\d+))?$~', $this->input['callback'], $m):
+                $this->xtlsexternal(($m[1] ?? 0) ?: 0);
+                break;
+            case preg_match('~^/extgroupmode$~', $this->input['callback'], $m):
+                $this->extgroupmode();
+                break;
+            case preg_match('~^/xtlshosts(?: (\d+))?$~', $this->input['callback'], $m):
+                $this->xtlshosts(($m[1] ?? 0) ?: 0);
+                break;
+            case preg_match('~^/hostsAdd$~', $this->input['callback'], $m):
+                $this->hostsAdd();
+                break;
+            case preg_match('~^/hostsDelete (\d+)(?: (\d+))?$~', $this->input['callback'], $m):
+                $this->hostsDelete($m[1], ($m[2] ?? 0) ?: 0);
+                break;
+            case preg_match('~^/hostsClear$~', $this->input['callback'], $m):
+                $this->hostsClear();
                 break;
             case preg_match('~^/templateCopy (\w+)(?: (.+))?$~', $this->input['callback'], $m):
                 $this->templateCopy($m[1], $m[2]);
@@ -869,6 +972,16 @@ class Bot
         $t .= "tls_front_dir = \"{$dir}/tlsfront\"\n";
         $t .= "mask = true\ntls_emulation = true\n";
         $t .= "\n[access.users]\nmain = \"{$secret}\"\n";
+        // локальный Control API: слушает только docker-сеть (наружу 9091 не публикуется),
+        // из него бот забирает статистику по пользователям и соединениям
+        $t .= "\n[server.api]\n";
+        $t .= "enabled = true\n";
+        $t .= "listen = \"0.0.0.0:9091\"\n";
+        $t .= "whitelist = [\"10.10.0.0/24\", \"127.0.0.1/32\"]\n";
+        $t .= "gray_action = \"drop\"\n";
+        $t .= "runtime_edge_enabled = true\n";
+        $t .= "runtime_edge_top_n = 20\n";
+        $t .= "read_only = false\n";
         // публичные MTProto-листенеры: 443 и порт из compose (для ссылок)
         $t .= "\n[[server.listeners]]\nip = \"0.0.0.0\"\nport = 443\n";
         if ($port > 0 && $port < 65536 && $port != 443) {
@@ -901,6 +1014,1122 @@ class Bot
         $this->dockerExec('pkill -x telemt', 'tg');
         // добиваем инстансы старого MTProxy, если остались после обновления
         $this->dockerExec('pkill -f mtproto-proxy', 'tg');
+    }
+
+    // запрос к локальному Control API telemt (контейнер tg, порт 9091 наружу не публикуется)
+    protected function tgApi($path)
+    {
+        $ch = curl_init();
+        curl_setopt_array($ch, [
+            CURLOPT_URL            => 'http://tg:9091' . $path,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_HTTPHEADER     => ['Accept: application/json'],
+        ]);
+        $res = curl_exec($ch);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($res === false) {
+            return ['error' => $err ?: 'curl failed'];
+        }
+        $json = json_decode($res, true);
+        return is_array($json) ? $json : ['error' => 'invalid api response'];
+    }
+
+    // экран статистики telemt: готовность апстримов, соединения и трафик по пользователям
+    public function tgStats()
+    {
+        $ready = $this->tgApi('/v1/health/ready');
+        $conn  = $this->tgApi('/v1/runtime/connections/summary');
+
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('mtproto') . ' -> ' . $this->i18n('statistics');
+
+        if (isset($ready['error']) || isset($conn['error'])) {
+            $text[] = $this->i18n('error') . ': <code>' . htmlspecialchars($ready['error'] ?? $conn['error']) . '</code>';
+            $text[] = $this->i18n('telemt api hint');
+        } else {
+            $r      = (array) ($ready['data'] ?? []);
+            $text[] = $this->i18n('ready') . ': ' . (!empty($r['ready']) ? '🟢' : '🔴 ' . htmlspecialchars((string) ($r['reason'] ?? '')))
+                . ' upstreams ' . (int) ($r['healthy_upstreams'] ?? 0) . '/' . (int) ($r['total_upstreams'] ?? 0);
+
+            $d = (array) ($conn['data'] ?? []);
+            $c = (!empty($d['enabled']) && is_array($d['data'] ?? null)) ? $d['data'] : null;
+            if (!is_array($c)) {
+                $text[] = $this->i18n('connections') . ': ' . htmlspecialchars((string) ($d['reason'] ?? 'n/a'));
+            } else {
+                $t      = (array) ($c['totals'] ?? []);
+                $text[] = $this->i18n('connections') . ': ' . (int) ($t['current_connections'] ?? 0)
+                    . ' (me ' . (int) ($t['current_connections_me'] ?? 0)
+                    . ', direct ' . (int) ($t['current_connections_direct'] ?? 0) . ')'
+                    . ', ' . $this->i18n('active users') . ': ' . (int) ($t['active_users'] ?? 0);
+                $rows = (array) ($c['top']['by_throughput'] ?? []);
+                if (!empty($rows)) {
+                    $text[] = '<pre>' . htmlspecialchars($this->tgStatsTable($rows)) . '</pre>';
+                }
+            }
+        }
+
+        $data = [
+            [
+                [
+                    'text'          => $this->i18n('refresh'),
+                    'callback_data' => '/tgStats',
+                ],
+            ],
+            [
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => '/mtproto',
+                ],
+            ],
+        ];
+        $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $text), $data);
+    }
+
+    // таблица "пользователь — соединения — трафик" для экрана статистики
+    protected function tgStatsTable($rows)
+    {
+        $list = [];
+        foreach (array_slice((array) $rows, 0, 20) as $v) {
+            $list[] = [
+                (string) ($v['username'] ?? '?'),
+                (string) (int) ($v['current_connections'] ?? 0),
+                $this->tgBytes((int) ($v['total_octets'] ?? 0)),
+            ];
+        }
+        $pad = [0, 0, 0];
+        foreach ($list as $v) {
+            foreach ($v as $i => $s) {
+                $pad[$i] = max($pad[$i], mb_strlen($s));
+            }
+        }
+        $out = [];
+        foreach ($list as $v) {
+            $out[] = str_pad($v[0], $pad[0])
+                . '  ' . str_pad($v[1], $pad[1], ' ', STR_PAD_LEFT)
+                . '  ' . str_pad($v[2], $pad[2], ' ', STR_PAD_LEFT);
+        }
+        return implode("\n", $out);
+    }
+
+    protected function tgBytes($bytes)
+    {
+        $unit = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $i    = 0;
+        while ($bytes >= 1024 && $i < count($unit) - 1) {
+            $bytes /= 1024;
+            $i++;
+        }
+        return ($i ? round($bytes, 1) : (int) $bytes) . ' ' . $unit[$i];
+    }
+
+    // что проверяем: домены, по которым видно «работает ли сервис с этого VPS».
+    // для youtube важен не только сайт, но и CDN видео (googlevideo) — в РФ режут именно его
+    protected function checkTargets()
+    {
+        return [
+            'google'   => ['url' => 'https://www.google.com/generate_204', 'ok' => [204]],
+            'youtube'  => ['url' => 'https://www.youtube.com/generate_204', 'ok' => [204, 200]],
+            'yt cdn'   => ['url' => 'https://redirector.googlevideo.com/report_mapping?di=no', 'ok' => [200, 204, 302, 403, 404], 'timeout' => 10],
+            'gemini'   => ['url' => 'https://gemini.google.com/app', 'ok' => [200, 302], 'follow' => true, 'body' => true],
+            'openai'   => ['url' => 'https://api.openai.com/v1/models', 'ok' => [401, 403]],
+            'chatgpt'  => ['url' => 'https://chatgpt.com/', 'ok' => [200, 403]],
+            'netflix'  => ['url' => 'https://www.netflix.com/title/80018499', 'ok' => [200], 'follow' => true],
+            'telegram' => ['url' => 'https://api.telegram.org/', 'ok' => [200, 302, 404]],
+        ];
+    }
+
+    // все пробы параллельно: последовательно меню висело бы десятки секунд
+    protected function checkProbe()
+    {
+        $targets = $this->checkTargets();
+        $mh      = curl_multi_init();
+        $hs      = [];
+        foreach ($targets as $k => $t) {
+            $ch = curl_init();
+            $opt = [
+                CURLOPT_URL            => $t['url'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => !empty($t['follow']),
+                CURLOPT_MAXREDIRS      => 3,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT        => (int) ($t['timeout'] ?? 12),
+                // на VPS часто нет CA-бандла или трафик перехватывают — как в nginx /tg/
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYHOST => 0,
+                CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            ];
+            if (empty($t['body'])) {
+                // тело не нужно: считаем байты и выбрасываем, иначе тянем мегабайты html
+                $opt[CURLOPT_WRITEFUNCTION] = static function ($ch, $data) {
+                    return strlen($data);
+                };
+            }
+            curl_setopt_array($ch, $opt);
+            curl_multi_add_handle($mh, $ch);
+            $hs[$k] = $ch;
+        }
+        $running = 0;
+        do {
+            $st = curl_multi_exec($mh, $running);
+            if ($running) {
+                curl_multi_select($mh, 1.0);
+            }
+        } while ($running && $st === CURLM_OK);
+
+        $rows = [];
+        foreach ($hs as $k => $ch) {
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $info = curl_getinfo($ch);
+            $err  = curl_error($ch);
+            $row  = [
+                'code' => $code,
+                'ms'   => (int) round(((float) ($info['total_time'] ?? 0)) * 1000),
+                'ttfb' => (int) round(((float) ($info['starttransfer_time'] ?? 0)) * 1000),
+                'ip'   => (string) ($info['primary_ip'] ?? ''),
+                'ok'   => in_array($code, $targets[$k]['ok'], true),
+                'note' => '',
+            ];
+            if (!$row['ok']) {
+                $row['note'] = $code ? $this->checkNote($k, $code) : ($err ?: 'no connection');
+            } elseif ($k == 'yt cdn' && $row['ttfb'] > 1000) {
+                // медленный первый байт от CDN видео — типичный признак замедления
+                $row['note'] = 'slow ttfb';
+            }
+            if ($k == 'gemini' && $row['ok'] && !empty($targets[$k]['body'])) {
+                // гео-блок Gemini отдаётся с кодом 200 — поэтому смотрим текст страницы
+                if (preg_match('~not available in your country|isn.t available in your country|is unavailable in your country~i', (string) curl_multi_getcontent($ch))) {
+                    $row['ok']   = false;
+                    $row['note'] = 'not available in country';
+                }
+            }
+            $rows[$k] = $row;
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
+        }
+        curl_multi_close($mh);
+        return $rows;
+    }
+
+    protected function checkNote($key, $code)
+    {
+        if ($code == 429) {
+            return 'http 429 (rate limited)';
+        }
+        if ($code >= 500) {
+            return "http {$code} (server)";
+        }
+        if (in_array($code, [403, 451], true)) {
+            return in_array($key, ['gemini', 'openai', 'netflix'], true) ? "http {$code} (region)" : "http {$code} (forbidden)";
+        }
+        if ($key == 'netflix' && $code == 404) {
+            return 'http 404 (not in region)';
+        }
+        return 'http ' . $code;
+    }
+
+    // страна/colo VPS по cloudflare trace — без этого непонятно, 403 это блокировка или нет
+    protected function vpsGeo()
+    {
+        $ch = curl_init();
+        curl_setopt_array($ch, [
+            CURLOPT_URL            => 'https://www.cloudflare.com/cdn-cgi/trace',
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_TIMEOUT        => 6,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
+        ]);
+        $res = (string) curl_exec($ch);
+        curl_close($ch);
+        $geo = [];
+        foreach (preg_split('~\R~', $res) as $line) {
+            $p = explode('=', $line, 2);
+            if (count($p) == 2) {
+                $geo[strtolower(trim($p[0]))] = trim($p[1]);
+            }
+        }
+        return $geo;
+    }
+
+    // текст таблицы: используется и в чате, и в консольном scripts-скрипте
+    public function checksConsole()
+    {
+        return $this->checksText($this->checkProbe(), $this->vpsGeo());
+    }
+
+    protected function checksText($rows, $geo)
+    {
+        $out   = [];
+        $out[] = 'vps: ' . ($geo['ip'] ?? '?') . ' loc=' . ($geo['loc'] ?? '??') . (empty($geo['colo']) ? '' : ' colo=' . $geo['colo']);
+        $pad   = 4;
+        foreach ($rows as $k => $v) {
+            $pad = max($pad, mb_strlen($k));
+        }
+        foreach ($rows as $k => $v) {
+            $icon  = $v['ok'] ? '🟢' : ($v['code'] ? '🟠' : '🔴');
+            $out[] = $icon . ' ' . str_pad($k, $pad)
+                . ' ' . str_pad((string) $v['code'], 3, ' ', STR_PAD_LEFT)
+                . ' ' . str_pad($v['ms'] . 'ms', 7, ' ', STR_PAD_LEFT)
+                . ($v['note'] ? ' ' . $v['note'] : '');
+        }
+        return implode("\n", $out);
+    }
+
+    public function checks()
+    {
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('checks');
+        $text[] = '<code>' . htmlspecialchars($this->checksConsole()) . '</code>';
+        $text[] = $this->i18n('checks note');
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('refresh'),
+                    'callback_data' => '/checks',
+                ],
+            ],
+            [
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => '/menu',
+                ],
+            ],
+        ];
+        $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $text), $data);
+    }
+
+    // ── turn (vk-turn-proxy): UDP-мост к нашему wg/xray через TURN-серверы VK ────
+    // клиент подключается к TURN VK, VK шлёт DTLS на этот VPS, отсюда — в wg/xray
+
+    protected function turnPort()
+    {
+        return (int) ($this->getPacConf()['turnPort'] ?? 56000);
+    }
+
+    protected function turnMode()
+    {
+        return ($this->getPacConf()['turnMode'] ?? 'wg') == 'vless' ? 'vless' : 'wg';
+    }
+
+    protected function turnTarget()
+    {
+        return $this->turnMode() == 'vless' ? 'xr:443' : 'wg:51820';
+    }
+
+    protected function turnDevices()
+    {
+        return array_values((array) ($this->getPacConf()['turnDevices'] ?? []));
+    }
+
+    protected function turnStatus()
+    {
+        if (!$this->serviceRunning('turn', true)) {
+            return 'off';
+        }
+        return trim($this->dockerExecOut('pgrep -x turn-server', 'turn')) ? 'on' : 'off';
+    }
+
+    // /config/turn.json читает супервизор в контейнере; pkill поднимет процесс с новым конфигом
+    public function turnConf()
+    {
+        $conf = [
+            'port'   => $this->turnPort(),
+            'target' => $this->turnTarget(),
+            'vless'  => $this->turnMode() == 'vless',
+        ];
+        @file_put_contents('/config/turn.json', json_encode($conf, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        $this->dockerExec('pkill -x turn-server', 'turn');
+        $p          = $this->getPacConf();
+        $p['turn']  = 1;
+        $this->setPacConf($p);
+    }
+
+    public function turnMenu()
+    {
+        $devices = $this->turnDevices();
+        $text    = [];
+        $text[]  = "Menu -> " . $this->i18n('turn');
+        $status  = $this->turnStatus();
+        $down    = !$this->serviceRunning('turn');
+        $text[]  = "status: " . $status . ($down ? ' (' . $this->i18n('container down') . ')' : '') . ", udp " . $this->turnPort();
+        $text[]  = "exit: this VPS (" . ($this->turnMode() == 'vless' ? 'xray vless' : 'wireguard') . "), target <code>" . $this->turnTarget() . "</code>";
+        if ($this->turnMode() == 'vless') {
+            $text[] = $this->i18n('turn vless warn');
+        }
+        $text[]  = $this->i18n('turn note');
+        if (empty($devices)) {
+            $text[] = $this->i18n('turn no devices');
+        } else {
+            foreach ($devices as $i => $d) {
+                $text[] = ($i + 1) . ". " . htmlspecialchars((string) ($d['name'] ?? 'device'))
+                    . (trim((string) ($d['link'] ?? '')) ? ' ✅' : ' ⚠ ' . $this->i18n('turn no link'));
+            }
+        }
+        $data = [];
+        foreach ($devices as $i => $d) {
+            $data[] = [
+                [
+                    'text'          => ($i + 1) . ' ' . (string) ($d['name'] ?? 'device'),
+                    'callback_data' => "/turnDevice {$i}",
+                ],
+            ];
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('add device'),
+                'callback_data' => '/turnDevAdd',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('turn mode') . ': ' . $this->turnMode(),
+                'callback_data' => '/turnMode ' . ($this->turnMode() == 'wg' ? 'vless' : 'wg'),
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('restart'),
+                'callback_data' => '/turnRestart',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('turn help'),
+                'callback_data' => '/turnHelp',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => '/menu',
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    public function turnDevice($i)
+    {
+        $devices = $this->turnDevices();
+        $i       = (int) $i;
+        if (empty($devices[$i])) {
+            $this->turnMenu();
+            return;
+        }
+        $d      = $devices[$i];
+        $link   = trim((string) ($d['link'] ?? ''));
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('turn') . ' -> ' . htmlspecialchars((string) ($d['name'] ?? 'device'));
+        $text[] = "vk link: " . ($link === '' ? '—' : '<code>' . htmlspecialchars($link) . '</code>');
+        $text[] = "server: <code>" . $this->getDomain() . ':' . $this->turnPort() . "</code>";
+        $text[] = $this->i18n('turn device note');
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('set link'),
+                    'callback_data' => "/turnDevLink {$i}",
+                ],
+            ],
+            [
+                [
+                    'text'          => $this->i18n('download config'),
+                    'callback_data' => "/turnConfShow {$i}",
+                ],
+            ],
+            [
+                [
+                    'text'          => $this->i18n('rename'),
+                    'callback_data' => "/turnDevName {$i}",
+                ],
+                [
+                    'text'          => $this->i18n('delete'),
+                    'callback_data' => "/turnDevDel {$i}",
+                ],
+            ],
+            [
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => '/turn',
+                ],
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    public function turnDevAdd()
+    {
+        $r = $this->send($this->input['chat'], $this->i18n('turn device name'), $this->input['message_id'], reply: 'device name');
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setTurnDevName',
+                'args'          => [-1],
+            ];
+        }
+    }
+
+    public function setTurnDevName($name, $i = -1)
+    {
+        $name = trim((string) $name);
+        if ($name === '') {
+            $this->turnMenu();
+            return;
+        }
+        $c       = $this->getPacConf();
+        $devices = array_values((array) ($c['turnDevices'] ?? []));
+        $i       = (int) $i;
+        if ($i >= 0 && isset($devices[$i])) {
+            $devices[$i]['name'] = $name;
+            $c['turnDevices']    = $devices;
+            $this->setPacConf($c);
+            $this->turnDevice($i);
+            return;
+        }
+        $devices[]        = ['name' => $name, 'link' => '', 'ts' => time()];
+        $c['turnDevices'] = $devices;
+        $this->setPacConf($c);
+        $this->turnDevice(count($devices) - 1);
+    }
+
+    public function turnDevName($i)
+    {
+        $r = $this->send($this->input['chat'], $this->i18n('turn device name'), $this->input['message_id'], reply: 'device name');
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setTurnDevName',
+                'args'          => [(int) $i],
+            ];
+        }
+    }
+
+    public function turnDevLink($i)
+    {
+        $r = $this->send($this->input['chat'], $this->i18n('turn link prompt'), $this->input['message_id'], reply: 'vk.com/call/join/...');
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setTurnDevLink',
+                'args'          => [(int) $i],
+            ];
+        }
+    }
+
+    public function setTurnDevLink($link, $i = 0)
+    {
+        $link    = trim((string) $link);
+        $c       = $this->getPacConf();
+        $devices = array_values((array) ($c['turnDevices'] ?? []));
+        $i       = (int) $i;
+        if ($link !== '' && isset($devices[$i])) {
+            // принимаем и полную ссылку, и голый токен звонка
+            if (strpos($link, '/') === false && preg_match('~^[A-Za-z0-9_-]{6,}$~', $link)) {
+                $link = 'https://vk.com/call/join/' . $link;
+            }
+            $devices[$i]['link'] = $link;
+            $devices[$i]['ts']   = time();
+            $c['turnDevices']    = $devices;
+            $this->setPacConf($c);
+        }
+        $this->turnDevice($i);
+    }
+
+    public function turnDevDel($i)
+    {
+        $c       = $this->getPacConf();
+        $devices = array_values((array) ($c['turnDevices'] ?? []));
+        $i       = (int) $i;
+        if (isset($devices[$i])) {
+            unset($devices[$i]);
+            $c['turnDevices'] = array_values($devices);
+            $this->setPacConf($c);
+        }
+        $this->turnMenu();
+    }
+
+    public function turnSetMode($mode)
+    {
+        $c            = $this->getPacConf();
+        $c['turnMode'] = $mode == 'vless' ? 'vless' : 'wg';
+        $this->setPacConf($c);
+        $this->turnConf();
+        $this->turnMenu();
+    }
+
+    // клиентский конфиг wg для turn: адрес указывает на локальный порт turn-клиента в приложении
+    protected function turnClientConf($client = 0, ?int $instance = null)
+    {
+        $clients = $this->readClients($instance);
+        if (empty($clients[$client])) {
+            return '';
+        }
+        $conf = $this->createConfig($clients[$client], $instance);
+        $conf = preg_replace('~^Endpoint\s*=.*$~m', 'Endpoint = 127.0.0.1:9000', $conf);
+        if (preg_match('~^MTU\s*=~m', $conf)) {
+            $conf = preg_replace('~^MTU\s*=.*$~m', 'MTU = 1280', $conf);
+        } else {
+            $conf = preg_replace('~^\[Interface\]\s*$~m', "[Interface]\nMTU = 1280", $conf, 1);
+        }
+        return trim((string) $conf) . "\n";
+    }
+
+    public function turnConfShow($i = 0)
+    {
+        $devices = $this->turnDevices();
+        $i       = (int) $i;
+        $device  = $devices[$i] ?? ['name' => 'device'];
+        $conf    = $this->turnClientConf(0);
+        if ($conf === '') {
+            $this->send($this->input['chat'], $this->i18n('turn no wg clients'), $this->input['message_id']);
+            $this->turnDevice($i);
+            return;
+        }
+        $name = preg_replace('~[^\w.-]+~u', '-', (string) ($device['name'] ?? 'device')) ?: 'device';
+        $this->sendFile(
+            $this->input['chat'],
+            new CURLStringFile($conf, "turn-{$name}.conf", 'text/plain'),
+            to: $this->input['message_id'],
+        );
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('turn') . ' -> ' . htmlspecialchars((string) ($device['name'] ?? 'device'));
+        $text[] = $this->i18n('turn config note');
+        $text[] = '<pre>' . htmlspecialchars($conf) . '</pre>';
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('show QR'),
+                    'callback_data' => "/turnQr {$i}",
+                ],
+            ],
+            [
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => "/turnDevice {$i}",
+                ],
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    public function turnQr($i = 0)
+    {
+        $conf = $this->turnClientConf(0);
+        if ($conf === '') {
+            $this->turnDevice($i);
+            return;
+        }
+        $tmp = tempnam(sys_get_temp_dir(), 'turn');
+        file_put_contents($tmp, $conf);
+        $png = __DIR__ . '/qr/turn.png';
+        exec('qrencode -t png -o ' . escapeshellarg($png) . ' -r ' . escapeshellarg($tmp));
+        @unlink($tmp);
+        if (!is_file($png)) {
+            $this->turnConfShow($i);
+            return;
+        }
+        $this->sendPhoto($this->input['chat'], curl_file_create($png), $this->i18n('turn config note'));
+        @unlink($png);
+        $this->turnDevice($i);
+    }
+
+    public function turnHelp()
+    {
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('turn') . ' -> ' . $this->i18n('turn help');
+        $text[] = $this->i18n('turn help text');
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => '/turn',
+                ],
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    // ── call (whitelist-bypass): creator в контейнере, одна сессия на устройство ──
+    // клиент-joiner подключается по join-ссылке, трафик выходит через этот VPS
+
+    protected function callPlatforms()
+    {
+        return ['vk', 'telemost', 'wbstream', 'dion', 'bitrix', 'blink'];
+    }
+
+    protected function callPlatform()
+    {
+        $p = (string) ($this->getPacConf()['callPlatform'] ?? 'vk');
+        return in_array($p, $this->callPlatforms(), true) ? $p : 'vk';
+    }
+
+    protected function callDevices()
+    {
+        return array_values((array) ($this->getPacConf()['callDevices'] ?? []));
+    }
+
+    // внешний creator: звонок создаётся на своём ПК, бот только хранит join-ссылки
+    protected function callExternal()
+    {
+        return !empty($this->getPacConf()['callExternal']);
+    }
+
+    // join-ссылки платформ: url, scheme://… или голый идентификатор
+    protected function callNormalizeLink($link)
+    {
+        $link = trim((string) $link);
+        if ($link === '') {
+            return '';
+        }
+        if (preg_match('~^[a-z][a-z0-9+.-]*://\S+$~i', $link)) {
+            return $link;
+        }
+        if (preg_match('~^[A-Za-z0-9_-]{6,}$~', $link)) {
+            switch ($this->callPlatform()) {
+                case 'wbstream':
+                    return 'wbstream://' . $link;
+                case 'dion':
+                    return 'dion://' . $link;
+                case 'blink':
+                    return 'blink://' . $link;
+                case 'telemost':
+                    return 'https://telemost.yandex.ru/j/' . $link;
+                default:
+                    return 'https://vk.com/call/join/' . $link;
+            }
+        }
+        return '';
+    }
+
+    // join-ссылку creator пишет в файл (--write-file), берём последнюю строку
+    protected function callLink($i)
+    {
+        $i = (int) $i;
+        if ($this->callExternal()) {
+            $devices = $this->callDevices();
+            return trim((string) ($devices[$i]['link'] ?? ''));
+        }
+        $f = '/config/call/links/' . $i . '.txt';
+        if (!is_file($f)) {
+            return '';
+        }
+        $lines = array_values(array_filter(array_map('trim', preg_split('~\R~', (string) @file_get_contents($f)))));
+        return $lines ? (string) end($lines) : '';
+    }
+
+    protected function callCookiesFile()
+    {
+        $c = (array) ($this->getPacConf()['callCookies'] ?? []);
+        $f = (string) ($c[$this->callPlatform()] ?? '');
+        return $f !== '' && is_file($f) ? $f : '';
+    }
+
+    protected function callStatus()
+    {
+        if (!$this->serviceRunning('call', true)) {
+            return 0;
+        }
+        // [h]eadless — чтобы pgrep не находил сам себя (команда запускается через sh -c)
+        return (int) trim((string) $this->dockerExecOut("pgrep -f '[h]eadless-.*-creator' | wc -l", 'call'));
+    }
+
+    // /config/call.json читает супервизор в контейнере (по одному creator на устройство)
+    public function callConf()
+    {
+        $c        = $this->getPacConf();
+        $external = $this->callExternal();
+        $conf     = [
+            'platform'  => $this->callPlatform(),
+            'cookies'   => $external ? '' : $this->callCookiesFile(),
+            'resources' => (string) ($c['callResources'] ?? 'moderate'),
+            'external'  => $external,
+            'devices'   => $external ? [] : array_map(static function ($d) {
+                return ['name' => (string) ($d['name'] ?? 'device'), 'link' => (string) ($d['link'] ?? '')];
+            }, $this->callDevices()),
+        ];
+        @mkdir('/config/call/links', 0755, true);
+        @file_put_contents('/config/call.json', json_encode($conf, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        $this->dockerExec('pkill -f headless-', 'call');
+        $c['call'] = 1;
+        $this->setPacConf($c);
+    }
+
+    public function callMenu()
+    {
+        $devices   = $this->callDevices();
+        $cookies   = $this->callCookiesFile();
+        $platforms = $this->callPlatforms();
+        $next      = $platforms[(array_search($this->callPlatform(), $platforms, true) + 1) % count($platforms)];
+        $external  = $this->callExternal();
+        $text      = [];
+        $text[]    = "Menu -> " . $this->i18n('call');
+        $creators  = $this->callStatus();
+        $down      = !$this->serviceRunning('call');
+        $text[]    = "creator: " . ($external
+            ? $this->i18n('call external short')
+            : $creators . " process(es)" . ($down ? ' (' . $this->i18n('container down') . ')' : ''));
+        $text[]    = "platform: " . $this->callPlatform();
+        if (!$external) {
+            $text[] = "cookies: " . ($cookies === '' ? $this->i18n('call no cookies') : '<code>' . htmlspecialchars($cookies) . '</code>');
+            $text[] = $this->i18n('call datacenter warn');
+        }
+        $text[]    = $this->i18n($external ? 'call external note' : 'call note');
+        if (empty($devices)) {
+            $text[] = $this->i18n('call no devices');
+        } else {
+            foreach ($devices as $i => $d) {
+                $link   = $this->callLink($i);
+                $text[] = ($i + 1) . ". " . htmlspecialchars((string) ($d['name'] ?? 'device'))
+                    . ($link !== '' ? ' 🔗' : ' ⏳ ' . $this->i18n('call link pending'));
+            }
+        }
+        $data = [];
+        foreach ($devices as $i => $d) {
+            $data[] = [
+                [
+                    'text'          => ($i + 1) . ' ' . (string) ($d['name'] ?? 'device'),
+                    'callback_data' => "/callDevice {$i}",
+                ],
+            ];
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('add device'),
+                'callback_data' => '/callDevAdd',
+            ],
+        ];
+        $row = [
+            [
+                'text'          => $this->i18n('call platform') . ': ' . $this->callPlatform(),
+                'callback_data' => '/callPlatform ' . $next,
+            ],
+        ];
+        if (!$external) {
+            $row[] = [
+                'text'          => $this->i18n('call cookies'),
+                'callback_data' => '/callCookies',
+            ];
+        }
+        $data[] = $row;
+        $data[] = [
+            [
+                'text'          => $this->i18n('call external') . ': ' . ($external ? 'on' : 'off'),
+                'callback_data' => '/callExternal',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('restart'),
+                'callback_data' => '/callRestart',
+            ],
+            [
+                'text'          => $this->i18n('call help'),
+                'callback_data' => '/callHelp',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => '/menu',
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    public function callDevice($i)
+    {
+        $devices = $this->callDevices();
+        $i       = (int) $i;
+        if (empty($devices[$i])) {
+            $this->callMenu();
+            return;
+        }
+        $d      = $devices[$i];
+        $link   = $this->callLink($i);
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('call') . ' -> ' . htmlspecialchars((string) ($d['name'] ?? 'device'));
+        $external = $this->callExternal();
+        $text[]   = "join link: " . ($link === '' ? $this->i18n('call link pending') : '<code>' . htmlspecialchars($link) . '</code>');
+        $text[]   = $external
+            ? $this->i18n('call device note external')
+            : (trim((string) ($d['link'] ?? '')) !== '' ? $this->i18n('call link fixed') : $this->i18n('call device note'));
+        $data     = [];
+        if ($link !== '') {
+            $data[] = [
+                [
+                    'text'          => $this->i18n('show QR'),
+                    'callback_data' => "/callQr {$i}",
+                ],
+            ];
+        }
+        if (!$external) {
+            $data[] = [
+                [
+                    'text'          => $this->i18n('call new link'),
+                    'callback_data' => '/callRestart',
+                ],
+            ];
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('set link'),
+                'callback_data' => "/callDevLink {$i}",
+            ],
+            [
+                'text'          => $this->i18n('rename'),
+                'callback_data' => "/callDevName {$i}",
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('delete'),
+                'callback_data' => "/callDevDel {$i}",
+            ],
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => '/call',
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    public function callQr($i = 0)
+    {
+        $link = $this->callLink($i);
+        if ($link === '') {
+            $this->callDevice($i);
+            return;
+        }
+        $png = __DIR__ . '/qr/call.png';
+        exec('qrencode -t png -o ' . escapeshellarg($png) . ' ' . escapeshellarg($link));
+        if (is_file($png)) {
+            $this->sendPhoto($this->input['chat'], curl_file_create($png), '<code>' . htmlspecialchars($link) . '</code>');
+            @unlink($png);
+        }
+        $this->callDevice($i);
+    }
+
+    public function callDevAdd()
+    {
+        $r = $this->send($this->input['chat'], $this->i18n('turn device name'), $this->input['message_id'], reply: 'device name');
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setCallDevName',
+                'args'          => [-1],
+            ];
+        }
+    }
+
+    public function callDevName($i)
+    {
+        $r = $this->send($this->input['chat'], $this->i18n('turn device name'), $this->input['message_id'], reply: 'device name');
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setCallDevName',
+                'args'          => [(int) $i],
+            ];
+        }
+    }
+
+    public function setCallDevName($name, $i = -1)
+    {
+        $name = trim((string) $name);
+        if ($name === '') {
+            $this->callMenu();
+            return;
+        }
+        $c       = $this->getPacConf();
+        $devices = array_values((array) ($c['callDevices'] ?? []));
+        $i       = (int) $i;
+        if ($i >= 0 && isset($devices[$i])) {
+            $devices[$i]['name'] = $name;
+            $c['callDevices']    = $devices;
+            $this->setPacConf($c);
+            $this->callConf();
+            $this->callDevice($i);
+            return;
+        }
+        $devices[]        = ['name' => $name, 'link' => '', 'ts' => time()];
+        $c['callDevices'] = $devices;
+        $this->setPacConf($c);
+        $this->callConf();
+        $this->callDevice(count($devices) - 1);
+    }
+
+    public function callDevLink($i)
+    {
+        $r = $this->send($this->input['chat'], $this->i18n('call link prompt'), $this->input['message_id'], reply: 'https://vk.ru/call/join/...');
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setCallDevLink',
+                'args'          => [(int) $i],
+            ];
+        }
+    }
+
+    // необязательно: подключиться к уже созданному звонку вместо создания нового
+    public function setCallDevLink($link, $i = 0)
+    {
+        $link    = trim((string) $link);
+        $c       = $this->getPacConf();
+        $devices = array_values((array) ($c['callDevices'] ?? []));
+        $i       = (int) $i;
+        if (isset($devices[$i])) {
+            $devices[$i]['link'] = $this->callNormalizeLink($link);
+            $c['callDevices']    = $devices;
+            $this->setPacConf($c);
+            $this->callConf();
+            $this->callDevice($i);
+            return;
+        }
+        $this->callMenu();
+    }
+
+    public function callDevDel($i)
+    {
+        $c       = $this->getPacConf();
+        $devices = array_values((array) ($c['callDevices'] ?? []));
+        $i       = (int) $i;
+        if (isset($devices[$i])) {
+            unset($devices[$i]);
+            $c['callDevices'] = array_values($devices);
+            $this->setPacConf($c);
+            $this->callConf();
+        }
+        $this->callMenu();
+    }
+
+    public function callSetPlatform($platform)
+    {
+        $c                 = $this->getPacConf();
+        $c['callPlatform'] = in_array($platform, $this->callPlatforms(), true) ? $platform : 'vk';
+        $this->setPacConf($c);
+        $this->callConf();
+        $this->callMenu();
+    }
+
+    // переключение «creator на своём ПК» / «creator в контейнере»
+    public function callSetExternal()
+    {
+        $c                 = $this->getPacConf();
+        $c['callExternal'] = empty($c['callExternal']) ? 1 : 0;
+        $this->setPacConf($c);
+        $this->callConf();
+        $this->callMenu();
+    }
+
+    public function callCookies()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            $this->i18n('call cookies prompt'),
+            $this->input['message_id'],
+            reply: 'cookies.json / cookies.zip / url',
+        );
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setCallCookies',
+                'args'          => [],
+            ];
+        }
+    }
+
+    // cookies платформы: файл (json/zip), ссылка или строка name=value;...
+    public function setCallCookies($text = '')
+    {
+        @mkdir('/config/call', 0755, true);
+        $platform = $this->callPlatform();
+        $text     = trim((string) $text);
+        $saved    = '';
+
+        if (!empty($this->input['file_id'])) {
+            $r   = $this->request('getFile', ['file_id' => $this->input['file_id']]);
+            $raw = !empty($r['result']['file_path']) ? (string) @file_get_contents($this->file . $r['result']['file_path']) : '';
+            if ($raw !== '') {
+                $saved = substr($raw, 0, 2) === 'PK'
+                    ? '/config/call/cookies.zip'
+                    : '/config/call/cookies-' . $platform . '.json';
+                file_put_contents($saved, $raw);
+                @chmod($saved, 0600);
+            }
+        } elseif (preg_match('~^https?://\S+$~', $text)) {
+            $raw = @file_get_contents($text);
+            if (!empty($raw)) {
+                $saved = substr((string) $raw, 0, 2) === 'PK'
+                    ? '/config/call/cookies.zip'
+                    : '/config/call/cookies-' . $platform . '.json';
+                file_put_contents($saved, $raw);
+                @chmod($saved, 0600);
+            }
+        } elseif ($text !== '') {
+            $saved = '/config/call/cookies-' . $platform . '.json';
+            file_put_contents($saved, $text);
+            @chmod($saved, 0600);
+        }
+
+        if ($saved !== '') {
+            $c                           = $this->getPacConf();
+            $c['callCookies'][$platform] = $saved;
+            $this->setPacConf($c);
+            $this->callConf();
+        }
+        $this->callMenu();
+    }
+
+    public function callHelp()
+    {
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('call') . ' -> ' . $this->i18n('call help');
+        $text[] = $this->i18n($this->callExternal() ? 'call help external' : 'call help text');
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => '/call',
+                ],
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
     }
 
     public function restartXray($c, $norestart = false)
@@ -992,22 +2221,26 @@ class Bot
     }
 
     public function collectSession() {
-        $p = $this->getXrayStats();
-        $p['global'] = [
-            'download' => ($p['global']['download'] ?? 0) + ($p['session']['download'] ?? 0),
-            'upload'   => ($p['global']['upload'] ?? 0) + ($p['session']['upload'] ?? 0),
-        ];
-        $p['session'] = [
-            'download' => 0,
-            'upload'   => 0,
-        ];
-        foreach (($p['users'] ?? []) as $k => $v) {
-            $p['users'][$k]['global']['download']  += $v['session']['download'] ?? 0;
-            $p['users'][$k]['session']['download']  = 0;
-            $p['users'][$k]['global']['upload']    += $v['session']['upload'] ?? 0;
-            $p['users'][$k]['session']['upload']    = 0;
-        }
-        $this->setXrayStats($p);
+        $this->updateXrayStats(function (array $p) {
+            $p['global'] = [
+                'download' => ($p['global']['download'] ?? 0) + ($p['session']['download'] ?? 0),
+                'upload'   => ($p['global']['upload'] ?? 0) + ($p['session']['upload'] ?? 0),
+            ];
+            $p['session'] = [
+                'download' => 0,
+                'upload'   => 0,
+            ];
+            foreach (($p['users'] ?? []) as $k => $v) {
+                $p['users'][$k]['global']['download']   = ($v['global']['download'] ?? 0) + ($v['session']['download'] ?? 0);
+                $p['users'][$k]['session']['download']  = 0;
+                $p['users'][$k]['global']['upload']     = ($v['global']['upload'] ?? 0) + ($v['session']['upload'] ?? 0);
+                $p['users'][$k]['session']['upload']    = 0;
+            }
+            return $p;
+        });
+        // счётчики в ядре тоже обнуляем: иначе следующий опрос снова запишет в session
+        // уже учтённое в global и итог будет расти в два раза быстрее реального трафика
+        $this->resetXrayStatCounters();
     }
 
     public function linkMtproto()
@@ -1076,6 +2309,12 @@ class Bot
             [
                 'text'          => $this->i18n('show QR'),
                 'callback_data' => "/qrMtproto",
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('statistics'),
+                'callback_data' => "/tgStats",
             ],
         ];
         $data[] = [
@@ -1592,22 +2831,49 @@ class Bot
 
     public function importListFile($message, $type)
     {
-        $r = $this->request('getFile', ['file_id' => $this->input['file_id']]);
-        $f = file_get_contents($this->file . $r['result']['file_path']);
+        $r    = $this->request('getFile', ['file_id' => $this->input['file_id']]);
+        $f    = file_get_contents($this->file . $r['result']['file_path']);
+        $list = [];
         if (!empty($f)) {
             foreach (explode("\n", $f) as $v) {
                 if (!empty($s = trim($v))) {
                     $t = explode(';', $s);
-                    if ($type == 'rulessetlist') {
+                    if ($type == 'hosts') {
+                        // hosts.csv: домен;ip — проверяем обе части, иначе строка пропускается
+                        $domain = strtolower(trim((string) $t[0]));
+                        $ip     = trim((string) ($t[1] ?? ''));
+                        if ($this->validHost($domain, $ip)) {
+                            $list[$domain] = $ip;
+                        }
+                    } elseif ($type == 'rulessetlist') {
                         if (preg_match('~^.+:.+:https?://.+~', $t[0])) {
                             $list[$t[0]] = (bool) $t[1];
                         }
+                    } elseif ($type == 'externaloutbounds') {
+                        if (!empty($link = $this->normalizeOutbound($t[0]))) {
+                            $list[$link] = (bool) ($t[1] ?? false);
+                        }
+                    } elseif (in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)) {
+                        $value       = trim((string) ($t[1] ?? ''));
+                        $list[$t[0]] = str_starts_with($value, 'vless://') ? $value : (bool) $value;
                     } else {
                         $list[$t[0]] = (bool) $t[1];
                     }
                 }
             }
-            $p = $this->getPacConf();
+            if ($type == 'hosts' && empty($list)) {
+                $this->send(
+                    $this->input['chat'],
+                    "@{$this->input['username']} " . $this->i18n('invalid hosts'),
+                    $this->input['message_id'],
+                );
+                $this->xtlshosts();
+                return;
+            }
+            if ($type == 'hosts') {
+                ksort($list);
+            }
+            $p        = $this->getPacConf();
             $p[$type] = $list;
             $this->setPacConf($p);
         }
@@ -1668,36 +2934,86 @@ class Bot
         if (empty($this->time_xray_stats) || time() - $this->time_xray_stats > 60) {
             $this->time_xray_stats = time();
             try {
-                $x  = $this->getXray();
-                $td = json_decode($this->dockerExecOut('xray api stats --server=127.0.0.1:8080 -name "inbound>>>vless_tls>>>traffic>>>downlink" 2>&1', 'xr'), true)['stat']['value'] ?: 0;
-                $tu = json_decode($this->dockerExecOut('xray api stats --server=127.0.0.1:8080 -name "inbound>>>vless_tls>>>traffic>>>uplink" 2>&1', 'xr'), true)['stat']['value'] ?: 0;
-                $p  = $this->getXrayStats();
-                $p['session'] = [
-                    'download' => $td,
-                    'upload'   => $tu,
-                ];
-                if (!empty($users = $x['inbounds'][0]['settings']['clients'])) {
-                    $tmp = [];
-                    foreach ($users as $k => $v) {
-                        $d = json_decode($this->dockerExecOut('xray api stats --server=127.0.0.1:8080 -name "user>>>' . $v['email'] . '>>>traffic>>>downlink" 2>&1', 'xr'), true)['stat']['value'] ?: 0;
-                        $u = json_decode($this->dockerExecOut('xray api stats --server=127.0.0.1:8080 -name "user>>>' . $v['email'] . '>>>traffic>>>uplink" 2>&1', 'xr'), true)['stat']['value'] ?: 0;
-                        $tmp[$k] = [
-                            'session' => [
-                                'download' => $d,
-                                'upload'   => $u,
-                            ],
-                            'global' => [
-                                'download' => $p['users'][$k]['global']['download'],
-                                'upload'   => $p['users'][$k]['global']['upload'],
-                            ]
-                        ];
+                $x   = $this->getXray();
+                $all = $x['inbounds'][0]['settings']['clients'] ?? [];
+                // один запрос вместо 2 + 2N вызовов docker exec
+                [$td, $tu, $tmp] = $this->readXrayCounters($all);
+                // запись через транзакцию: global читается под блокировкой, поэтому сброс из меню не затирается
+                $this->updateXrayStats(function (array $p) use ($td, $tu, $tmp) {
+                    $p['session'] = [
+                        'download' => $td,
+                        'upload'   => $tu,
+                    ];
+                    if (!empty($tmp)) {
+                        $users = [];
+                        foreach ($tmp as $k => $v) {
+                            $users[$k] = [
+                                'session' => [
+                                    'download' => $v['download'],
+                                    'upload'   => $v['upload'],
+                                ],
+                                'global' => [
+                                    'download' => $p['users'][$k]['global']['download'] ?? 0,
+                                    'upload'   => $p['users'][$k]['global']['upload'] ?? 0,
+                                ],
+                            ];
+                        }
+                        $p['users'] = $users;
                     }
-                    $p['users'] = $tmp;
-                }
-                $this->setXrayStats($p);
+                    return $p;
+                });
             } catch (\Throwable $th) {
             }
         }
+    }
+
+    // текущие счётчики ядра: [download, upload, [индекс клиента => [download, upload]]]
+    public function readXrayCounters(array $clients): array
+    {
+        $stats = json_decode($this->dockerExecOut(
+            'xray api statsquery --server=127.0.0.1:8080 -pattern ' . escapeshellarg('>>>') . ' 2>&1',
+            'xr'
+        ), true)['stat'] ?? null;
+
+        if (is_array($stats)) {
+            $td = $tu = 0;
+            $by = [];
+            foreach ($stats as $s) {
+                $name  = (string) ($s['name'] ?? '');
+                $value = (int) ($s['value'] ?? 0);
+                if (preg_match('~^inbound>>>vless_tls>>>traffic>>>(uplink|downlink)$~', $name, $m)) {
+                    if ($m[1] === 'uplink') {
+                        $tu = $value;
+                    } else {
+                        $td = $value;
+                    }
+                } elseif (preg_match('~^user>>>(.+)>>>traffic>>>(uplink|downlink)$~', $name, $m)) {
+                    $by[$m[1]][$m[2] === 'uplink' ? 'upload' : 'download'] = $value;
+                }
+            }
+            $list = [];
+            foreach ($clients as $k => $v) {
+                $mail     = (string) ($v['email'] ?? '');
+                $list[$k] = [
+                    'download' => $by[$mail]['download'] ?? 0,
+                    'upload'   => $by[$mail]['upload'] ?? 0,
+                ];
+            }
+            return [$td, $tu, $list];
+        }
+
+        // фолбэк на поштучные запросы: если в сборке xray нет statsquery
+        $td = $this->xrayStatValue('inbound>>>vless_tls>>>traffic>>>downlink') ?? 0;
+        $tu = $this->xrayStatValue('inbound>>>vless_tls>>>traffic>>>uplink') ?? 0;
+        $list = [];
+        foreach ($clients as $k => $v) {
+            $mail     = (string) ($v['email'] ?? '');
+            $list[$k] = [
+                'download' => $this->xrayStatValue("user>>>{$mail}>>>traffic>>>downlink") ?? 0,
+                'upload'   => $this->xrayStatValue("user>>>{$mail}>>>traffic>>>uplink") ?? 0,
+            ];
+        }
+        return [$td, $tu, $list];
     }
 
     public function autoAnalyzeLogs()
@@ -3328,6 +4644,14 @@ DNS-over-HTTPS with IP:
                     reply: 'outbound[:behavior]:time:URL',
                 );
                 break;
+            case 'externaloutbounds':
+                $r = $this->send(
+                    $this->input['chat'],
+                    "@{$this->input['username']} " . $this->i18n('enter external outbound'),
+                    $this->input['message_id'],
+                    reply: $this->i18n('enter external outbound'),
+                );
+                break;
 
             default:
                 $r = $this->send(
@@ -3351,15 +4675,28 @@ DNS-over-HTTPS with IP:
             $this->send($this->input['from'], 'wrong pattern, enter [direct|block|proxy|custom outbound]:time:URL');
             return;
         }
-        $domains = explode(',', $domains);
-        $domains = array_filter($domains, fn($x) => !empty(trim($x)));
+        if ($type == 'externaloutbounds') {
+            $domains = $this->parseExternalOutbounds($domains);
+            if (empty($domains)) {
+                $this->send(
+                    $this->input['chat'],
+                    "@{$this->input['username']} " . $this->i18n('invalid outbound link'),
+                    $this->input['message_id'],
+                );
+                $this->xtlsexternal();
+                return;
+            }
+        } else {
+            $domains = explode(',', $domains);
+            $domains = array_filter($domains, fn($x) => !empty(trim($x)));
+        }
         if (!empty($domains)) {
             $conf = $this->getPacConf();
             foreach ($domains as $k => $v) {
                 if (in_array($type, ['white', 'deny'])) {
                     $conf[$type][] = $v;
                 } else {
-                    $conf[$type][in_array($type, ['rulessetlist', 'packagelist', 'processlist']) ? trim($v) : idn_to_ascii(trim($v))] = true;
+                    $conf[$type][in_array($type, ['rulessetlist', 'packagelist', 'processlist', 'externaloutbounds']) ? trim($v) : idn_to_ascii(trim($v))] = true;
                 }
             }
             ksort($conf[$type]);
@@ -3368,6 +4705,25 @@ DNS-over-HTTPS with IP:
         }
         $page = $page ?: -2;
         $this->backXtlsList($type, $page);
+    }
+
+    // одна vless-ссылка может содержать запятые (alpn=h2,http/1.1), поэтому сначала
+    // пытаемся принять весь текст как одну ссылку, и только потом режем на список
+    public function parseExternalOutbounds(string $text): array
+    {
+        $text = trim($text);
+        // полный конфиг (.conf / json) принимаем целиком и конвертим в ссылку
+        if (!empty($link = $this->normalizeOutbound($text))) {
+            return [$link];
+        }
+        $list = [];
+        foreach (preg_split('~[\s,]+~', $text) as $v) {
+            $v = trim($v);
+            if (!empty($v) && !empty($link = $this->normalizeOutbound($v))) {
+                $list[] = $link;
+            }
+        }
+        return $list;
     }
 
     public function backXtlsList($type, $page = 0)
@@ -3396,8 +4752,14 @@ DNS-over-HTTPS with IP:
             case 'subnetlist':
                 $this->xtlssubnet($page);
                 break;
+            case 'externaloutbounds':
+                $this->xtlsexternal($page);
+                break;
             case 'rulessetlist':
                 $this->xtlsrulesset($page);
+                break;
+            case 'hosts':
+                $this->xtlshosts($page);
                 break;
             case 'tunprocess':
                 $this->tunprocess($page);
@@ -4682,6 +6044,9 @@ DNS-over-HTTPS with IP:
             case 'rulessetlist':
                 $this->xtlsrulesset();
                 break;
+            case 'externaloutbounds':
+                $this->xtlsexternal();
+                break;
         }
     }
 
@@ -4708,6 +6073,9 @@ DNS-over-HTTPS with IP:
                 break;
             case 'rulessetlist':
                 $dir = 'rulesset';
+                break;
+            case 'externaloutbounds':
+                $dir = 'EXTERNAL OUTBOUNDS';
                 break;
         }
         $text   = <<<text
@@ -4776,6 +6144,14 @@ DNS-over-HTTPS with IP:
                     ],
                 ];
                 break;
+            case 'externaloutbounds':
+                $data[] = [
+                    [
+                        'text'          => $this->i18n('back'),
+                        'callback_data' => "/xtlsexternal",
+                    ],
+                ];
+                break;
         }
         $this->update(
             $this->input['chat'],
@@ -4787,9 +6163,10 @@ DNS-over-HTTPS with IP:
 
     public function exportList($type)
     {
-        $domains = $this->getPacConf()[$type];
-        if (!empty($domains)) {
-            foreach ($domains as $k => $v) {
+        $list = (array) ($this->getPacConf()[$type] ?? []);
+        if (!empty($list)) {
+            $text = '';
+            foreach ($list as $k => $v) {
                 $text .= "$k;$v\n";
             }
             $this->sendFile(
@@ -5002,6 +6379,200 @@ DNS-over-HTTPS with IP:
         );
     }
 
+    public function xtlsexternal($page = 0)
+    {
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('external outbounds');
+
+        [$data, $tmp] = $this->listPac('externaloutbounds', $page, 'xtlsexternal');
+        $text = array_merge($text, $tmp ?: []);
+        $p = $this->getPacConf();
+        $data[] = [
+            [
+                'text'          => $this->i18n('add to groups') . ': ' . $this->i18n(!empty($p['extgroup']) ? 'on' : 'off'),
+                'callback_data' => "/extgroupmode",
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => "/xray",
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text ?: ['...']),
+            $data ?: false,
+        );
+    }
+
+    public function extgroupmode()
+    {
+        $c = $this->getPacConf();
+        $c['extgroup'] = empty($c['extgroup']) ? 1 : 0;
+        $this->setPacConf($c);
+        $this->xtlsexternal();
+    }
+
+    // список hosts: попадает в клиентские конфиги (xray dns.hosts / sing-box hosts-сервер / mihomo hosts)
+    public function xtlshosts($page = 0)
+    {
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('hosts');
+        $hosts  = (array) ($this->getPacConf()['hosts'] ?? []);
+        $data[] = [
+            [
+                'text'          => $this->i18n('add'),
+                'callback_data' => '/hostsAdd',
+            ],
+        ];
+        if (!empty($hosts)) {
+            $all   = (int) ceil(count($hosts) / $this->limit);
+            $page  = min($page, $all - 1);
+            $page  = $page < 0 ? $all - 1 : $page;
+            $slice = array_slice($hosts, $page * $this->limit, $this->limit, true);
+            $i     = 0;
+            foreach ($slice as $domain => $ip) {
+                $text[] = '<code>' . htmlspecialchars($domain) . ' → ' . htmlspecialchars($ip) . '</code>';
+                $data[] = [
+                    [
+                        'text'          => '🗑 ' . ($i + 1 + $page * $this->limit),
+                        'callback_data' => '/hostsDelete ' . ($i + $page * $this->limit) . " $page",
+                    ],
+                ];
+                $i++;
+            }
+            if ($all > 1) {
+                $data[] = [
+                    [
+                        'text'          => '<<',
+                        'callback_data' => "/xtlshosts " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
+                    ],
+                    [
+                        'text'          => $page + 1,
+                        'callback_data' => "/xtlshosts $page",
+                    ],
+                    [
+                        'text'          => '>>',
+                        'callback_data' => "/xtlshosts " . ($page < $all - 1 ? $page + 1 : 0),
+                    ],
+                ];
+            }
+            $data[] = [
+                [
+                    'text'          => $this->i18n('delete all'),
+                    'callback_data' => '/hostsClear',
+                ],
+                [
+                    'text'          => $this->i18n('export'),
+                    'callback_data' => '/exportList hosts',
+                ],
+                [
+                    'text'          => $this->i18n('import'),
+                    'callback_data' => '/importList hosts',
+                ],
+            ];
+        } else {
+            $data[] = [
+                [
+                    'text'          => $this->i18n('import'),
+                    'callback_data' => '/importList hosts',
+                ],
+            ];
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => "/xray",
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text ?: ['...']),
+            $data ?: false,
+        );
+    }
+
+    public function hostsAdd()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} " . $this->i18n('enter hosts'),
+            $this->input['message_id'],
+            reply: $this->i18n('enter hosts'),
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message'  => $this->input['message_id'],
+            'start_callback' => $this->input['callback_id'],
+            'callback'       => 'hostsSave',
+            'args'           => [],
+        ];
+    }
+
+    public function hostsSave($text)
+    {
+        $pac   = $this->getPacConf();
+        $hosts = (array) ($pac['hosts'] ?? []);
+        $added = 0;
+        foreach (preg_split('~\R~u', (string) $text) as $line) {
+            $tokens = preg_split('~[\s=,]+~', trim($line), -1, PREG_SPLIT_NO_EMPTY);
+            for ($i = 0; $i + 1 < count($tokens); $i += 2) {
+                $domain = strtolower($tokens[$i]);
+                $ip     = $tokens[$i + 1];
+                if (!$this->validHost($domain, $ip)) {
+                    continue;
+                }
+                $hosts[$domain] = $ip;
+                $added++;
+            }
+        }
+        if ($added === 0) {
+            $this->send(
+                $this->input['chat'],
+                "@{$this->input['username']} " . $this->i18n('invalid hosts'),
+                $this->input['message_id'],
+            );
+            $this->xtlshosts();
+            return;
+        }
+        ksort($hosts);
+        $pac['hosts'] = $hosts;
+        $this->setPacConf($pac);
+        $this->xtlshosts();
+    }
+
+    public function validHost(string $domain, string $ip): bool
+    {
+        if ($domain === '' || strlen($domain) > 255) {
+            return false;
+        }
+        if (!preg_match('~^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$~i', $domain)) {
+            return false;
+        }
+        return filter_var($ip, FILTER_VALIDATE_IP) !== false;
+    }
+
+    public function hostsDelete($i, $page = 0)
+    {
+        $pac   = $this->getPacConf();
+        $hosts = (array) ($pac['hosts'] ?? []);
+        $keys  = array_keys($hosts);
+        if (isset($keys[$i])) {
+            unset($hosts[$keys[$i]]);
+            $pac['hosts'] = $hosts;
+            $this->setPacConf($pac);
+        }
+        $this->xtlshosts($page);
+    }
+
+    public function hostsClear()
+    {
+        $pac = $this->getPacConf();
+        unset($pac['hosts']);
+        $this->setPacConf($pac);
+        $this->xtlshosts();
+    }
+
     public function xtlsrulesset($page = 0)
     {
         $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> rulesset list';
@@ -5024,6 +6595,7 @@ DNS-over-HTTPS with IP:
 
     public function listPac($type, $page, $menu, $basename = false)
     {
+        $text   = [];
         $data[] = [
             [
                 'text'          => $this->i18n('add'),
@@ -5041,9 +6613,18 @@ DNS-over-HTTPS with IP:
                 if ($type == 'rulessetlist') {
                     $text[] = "<blockquote><code>$k</code></blockquote>";
                 }
+                $name = in_array($type, ['rulessetlist', 'packagelist', 'processlist', 'subnetlist', 'externaloutbounds']) ? $k : idn_to_utf8($k);
+                if ($type == 'externaloutbounds') {
+                    $text[] = '<blockquote><code>' . htmlspecialchars($k) . '</code></blockquote>';
+                    $name   = $this->hopText($k);
+                }
+                // в этих списках пункт может ходить через выбранный внешний аутбаунд
+                if (is_string($v) && in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)) {
+                    $name = $this->i18n('via') . ' ' . $this->listTargetName($v) . ': ' . $name;
+                }
                 $data[] = [
                     [
-                        'text'          => $this->i18n($v ? 'on' : 'off') . ' ' . ($basename ? basename($k) . ' ' : '') . (in_array($type, ['rulessetlist', 'packagelist', 'processlist', 'subnetlist']) ? $k : idn_to_utf8($k)),
+                        'text'          => $this->i18n($v ? 'on' : 'off') . ' ' . ($basename ? basename($k) . ' ' : '') . $name,
                         'callback_data' => "/change$type " . ($i + $page * $this->limit) . " $page",
                     ],
                     [
@@ -5102,7 +6683,10 @@ DNS-over-HTTPS with IP:
             if ($key == $i) {
                 switch ($action) {
                     case 'change':
-                        $conf[$type][$k] = !$v;
+                        // списки с маршрутизацией: off -> основной -> внешние узлы -> off
+                        $conf[$type][$k] = in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)
+                            ? $this->nextListTarget($v, $this->extProfiles($conf))
+                            : !$v;
                         break;
                     case 'delete':
                         unset($conf[$type][$k]);
@@ -5414,7 +6998,7 @@ DNS-over-HTTPS with IP:
                     $backup = "{$conf['backup']} - wrong format";
                 }
             }
-            $cron   = $this->dontshowcron ? '' : $this->i18n($this->dockerExecOut('pgrep -f cron.php', 'service') ? 'on' : 'off') . ' cron';
+            $cron   = $this->dontshowcron ? '' : $this->i18n($this->dockerExecOut("pgrep -f '[c]ron.php'", 'service') ? 'on' : 'off') . ' cron';
             $main[] = 'v' . getenv('VER') . " $branch" . ($update ? ' (have updates)' : '');
 
             if (!empty($conf['domain'])) {
@@ -5461,6 +7045,8 @@ DNS-over-HTTPS with IP:
                     $this->i18n($this->dockerExecOut('pgrep ssserver', 'ss') ? 'on' : 'off') . ' ' . $this->i18n('sh_title'),
                     $this->i18n($this->dockerExecOut('pgrep dnstt', 'dnstt') ? 'on' : 'off') . ' ' . $this->i18n('dnstt'),
                     $this->i18n($this->warpStatus()) . ' ' . $this->i18n('warp'),
+                    $this->i18n($this->turnStatus() == 'on' ? 'on' : 'off') . ' turn',
+                    $this->i18n($this->callStatus() > 0 ? 'on' : 'off') . ' call',
                 ],
                 [
                     $this->i18n($ports['wg']['enable'] ? 'on' : 'off') . ($ports['wg']['enable'] ? ' ' . $ports['wg']['port'] : 'port unavailable'),
@@ -5473,6 +7059,8 @@ DNS-over-HTTPS with IP:
                     $this->i18n($ports['ad']['enable'] ? 'on' : 'off') . ($ports['ad']['enable'] ? ' ' . $ports['ad']['port'] : 'port unavailable'),
                     $this->i18n($ports['ss']['enable'] ? 'on' : 'off') . ($ports['ss']['enable'] ? ' ' . $ports['ss']['port'] : 'port unavailable'),
                     $this->i18n($ports['dnstt']['enable'] ? 'on' : 'off') . ($ports['dnstt']['enable'] ? ' ' . $ports['dnstt']['port'] : 'port unavailable'),
+                    '',
+                    $this->i18n($ports['turn']['enable'] ? 'on' : 'off') . ($ports['turn']['enable'] ? ' ' . $ports['turn']['port'] : 'port unavailable'),
                     '',
                 ],
             ]);
@@ -5563,8 +7151,24 @@ DNS-over-HTTPS with IP:
                     [
                         [
                             [
+                                'text'          => $this->i18n('turn'),
+                                'callback_data' => "/turn",
+                            ],
+                            [
+                                'text'          => $this->i18n('call'),
+                                'callback_data' => "/call",
+                            ],
+                        ],
+                    ],
+                    [
+                        [
+                            [
                                 'text'          => $this->i18n('config'),
                                 'callback_data' => "/menu config",
+                            ],
+                            [
+                                'text'          => $this->i18n('checks'),
+                                'callback_data' => "/checks",
                             ],
                         ],
                         [
@@ -5593,6 +7197,8 @@ DNS-over-HTTPS with IP:
             'oc'           => $type == 'oc'      ? $this->ocMenu()                         : false,
             'naive'        => $type == 'naive'   ? $this->naiveMenu()                      : false,
             'hy'           => $type == 'hy'      ? $this->hysteriaMenu()                   : false,
+            'turn'         => $type == 'turn'    ? $this->turnMenu()                       : false,
+            'call'         => $type == 'call'    ? $this->callMenu()                       : false,
             'mirror'       => $type == 'mirror'  ? $this->mirrorMenu()                     : false,
             'update'       => $type == 'update'  ? $this->updatebot()                      : false,
         ];
@@ -6942,27 +8548,116 @@ DNS-over-HTTPS with IP:
         $this->userXr($i);
     }
 
+    // транзакция над файлом статистики: чтение-изменение-запись под одной блокировкой,
+    // иначе крон успевает записать старые цифры поверх сброса из меню
+    public function updateXrayStats(callable $fn)
+    {
+        $f = @fopen('/config/xray.stats', 'c+');
+        if (!$f) {
+            return false;
+        }
+        $locked = flock($f, LOCK_EX);
+        $p      = json_decode((string) stream_get_contents($f), true);
+        $p      = $fn(is_array($p) ? $p : []);
+        $json   = json_encode($p);
+        ftruncate($f, 0);
+        rewind($f);
+        $len = fwrite($f, $json);
+        fflush($f);
+        if ($locked) {
+            flock($f, LOCK_UN);
+        }
+        fclose($f);
+        return $len === strlen($json);
+    }
+
+    // чтение под разделяемой блокировкой: крон и бот пишут один и тот же файл
     public function getXrayStats()
     {
-        return json_decode(file_get_contents('/config/xray.stats'), true) ?: [];
+        $f = @fopen('/config/xray.stats', 'r');
+        if (!$f) {
+            return [];
+        }
+        $locked  = flock($f, LOCK_SH);
+        $decoded = json_decode((string) stream_get_contents($f), true);
+        if ($locked) {
+            flock($f, LOCK_UN);
+        }
+        fclose($f);
+        return is_array($decoded) ? $decoded : [];
     }
 
     public function setXrayStats($x)
     {
-        file_put_contents('/config/xray.stats', json_encode($x));
+        $json = json_encode($x);
+        if ($json === false) {
+            return false;
+        }
+        $f = @fopen('/config/xray.stats', 'c+');
+        if (!$f) {
+            return false;
+        }
+        $locked = flock($f, LOCK_EX);
+        ftruncate($f, 0);
+        rewind($f);
+        $len = fwrite($f, $json);
+        fflush($f);
+        if ($locked) {
+            flock($f, LOCK_UN);
+        }
+        fclose($f);
+        return $len === strlen($json);
+    }
+
+    // значение одного счётчика ядра (null — счётчика нет / ядро не ответило)
+    public function xrayStatValue(string $name): ?int
+    {
+        $r = json_decode($this->dockerExecOut('xray api stats --server=127.0.0.1:8080 -name ' . escapeshellarg($name) . ' 2>&1', 'xr'), true);
+        return isset($r['stat']['value']) ? (int) $r['stat']['value'] : null;
+    }
+
+    // обнуляет счётчики в самом ядре (без перезапуска, клиентов не рвёт).
+    // $pattern: '' — всё, 'user>>>email>>>' — один пользователь
+    public function resetXrayStatCounters(string $pattern = '', string $verify = 'inbound>>>vless_tls>>>traffic>>>downlink'): bool
+    {
+        $before = $this->xrayStatValue($verify);
+        $out    = trim($this->dockerExecOut(
+            'xray api statsquery --server=127.0.0.1:8080 -pattern ' . escapeshellarg($pattern) . ' -reset 2>&1',
+            'xr'
+        ));
+        // statsquery всегда печатает json (хотя бы {}); пусто/ошибка = ядро не ответило
+        if ($out === '' || preg_match('~failed|error|refused|unknown flag|flag provided but not defined|not found~i', $out)) {
+            return false;
+        }
+        // проверяем, что счётчик реально обнулился (а не «команда прошла, но ничего не сделала»)
+        $after = $this->xrayStatValue($verify);
+        return $after === null || ($before !== null && $after < $before);
     }
 
     public function resetXrUser($i)
     {
+        $xr   = $this->getXray();
+        $mail = (string) ($xr['inbounds'][0]['settings']['clients'][$i]['email'] ?? '');
+        // сначала убираем из файла, чтобы collectSession при возможном рестарте не вернул старые цифры
         $c = $this->getXrayStats();
         unset($c['users'][$i]);
-        $this->restartXray($this->getXray());
+        $this->setXrayStats($c);
+        // штатно — гасим счётчики пользователя в ядре, рестарт (обрыв всех клиентов) только как фолбэк
+        if ($mail === '' || !$this->resetXrayStatCounters("user>>>{$mail}>>>", "user>>>{$mail}>>>traffic>>>downlink")) {
+            $this->restartXray($xr);
+        }
         $this->userXr($i);
     }
 
     public function resetXrStats($nomenu = false)
     {
-        $this->restartXray($this->getXray());
+        // сбрасываем счётчики в ядре через API: перезапуск ядра рвал все соединения,
+        // а если ядро не поднималось — файл оставался пустым, а цифры возвращались из API
+        $reset = $this->resetXrayStatCounters();
+        if (!$reset) {
+            $this->restartXray($this->getXray());
+        }
+        // файл чистим после рестарта: collectSession() внутри успел бы записать старое
         $this->setXrayStats([]);
         if (empty($nomenu)) {
             $this->xray();
@@ -7239,21 +8934,22 @@ DNS-over-HTTPS with IP:
         $this->xray();
     }
 
+    // сокращённое представление ссылки для кнопок: scheme://ключ...@host:port
     public function hopText(string $link): string
     {
-        if (preg_match('~^(vless://)([^@]{1,6})[^@]*@([^/?]+)~i', $link, $m)) {
-            return $m[1] . $m[2] . '...@' . $m[3];
+        if (preg_match('~^([a-z0-9]+://)([^@]{1,6})[^@]*@([^/?]+)~i', $link, $m)) {
+            return $m[1] . rawurldecode($m[2]) . '...@' . $m[3];
         }
-        return 'vless://...';
+        return '...';
     }
 
     public function addHop()
     {
         $r = $this->send(
             $this->input['chat'],
-            "@{$this->input['username']} " . $this->i18n('enter vless link'),
+            "@{$this->input['username']} " . $this->i18n('enter outbound link'),
             $this->input['message_id'],
-            reply: $this->i18n('enter vless link'),
+            reply: $this->i18n('enter outbound link'),
         );
         $_SESSION['reply'][$r['result']['message_id']] = [
             'start_message'  => $this->input['message_id'],
@@ -7273,16 +8969,17 @@ DNS-over-HTTPS with IP:
             $this->xray();
             return;
         }
-        if (empty($this->parseVlessLink($link))) {
+        if (empty($hop = $this->normalizeOutbound($link))) {
             $this->send(
                 $this->input['chat'],
-                "@{$this->input['username']} " . $this->i18n('invalid vless link'),
+                "@{$this->input['username']} " . $this->i18n('invalid outbound link'),
                 $this->input['message_id'],
             );
             $this->xray();
             return;
         }
-        $pac['hop'] = $link;
+        // полный конфиг (.conf/json) сохраняем уже как каноническую ссылку
+        $pac['hop'] = $hop;
         $this->setPacConf($pac);
         $this->xray();
     }
@@ -7319,14 +9016,38 @@ DNS-over-HTTPS with IP:
         $td = $this->getBytes(($st['global']['download'] ?? 0) + ($st['session']['download'] ?? 0));
         $tu = $this->getBytes(($st['global']['upload'] ?? 0) + ($st['session']['upload'] ?? 0));
         $text[] = "↓$td  ↑$tu";
+        // значения целиком в шапку: в кнопку они не помещаются
+        if (!empty($p['hop'])) {
+            $text[] = $this->i18n('dialer') . ': <code>' . htmlspecialchars($p['hop']) . '</code>';
+        }
+        if (!empty($p['linkdomain'])) {
+            $text[] = $this->i18n('cdn') . ': <code>' . htmlspecialchars($p['linkdomain']) . '</code>';
+        }
+        $ip_count     = ($p['ip_count'] ?? 0) ?: 1;
+        $hwidEnabled  = !empty($p['hwid_limit_enabled']);
+        $defaultHwids = max(1, (int) (($p['hwid_device_count'] ?? 0) ?: 1));
         $data[] = [
             [
                 'text'          => $this->i18n('reset stats'),
                 'callback_data' => '/resetXrStats',
             ],
             [
-                'text'          => $this->i18n('reset monthly') . ": " . $this->i18n(!empty($this->getPacConf()['reset_monthly']) ? 'on' : 'off'),
+                'text'          => $this->i18n('reset monthly') . ": " . $this->i18n(!empty($p['reset_monthly']) ? 'on' : 'off'),
                 'callback_data' => '/switchMonthlyStats',
+            ],
+            [
+                'text'          => $this->i18n('ip limit') . ' ' . (!empty($p['ip_limit']) ? ": {$p['ip_limit']} sec & $ip_count" : $this->i18n('off')),
+                'callback_data' => "/setIpLimit",
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('hwid limit') . ': ' . $this->i18n($hwidEnabled ? 'on' : 'off') . " ({$defaultHwids})",
+                'callback_data' => '/toggleHwidLimit xray',
+            ],
+            [
+                'text'          => $this->i18n('set hwid devices count'),
+                'callback_data' => '/setHwidDevices xray',
             ],
         ];
         $data[] = [
@@ -7334,17 +9055,33 @@ DNS-over-HTTPS with IP:
                 'text'          => $this->i18n('main outbound name: ') . ($p['outbound'] ?? 'proxy'),
                 'callback_data' => '/mainOutbound',
             ],
+            [
+                'text'          => $this->i18n('external outbounds'),
+                'callback_data' => '/xtlsexternal',
+            ],
         ];
         $data[] = [
             [
                 'text'          => $this->i18n('dialer') . ': ' . (!empty($p['hop']) ? $this->hopText($p['hop']) : $this->i18n('off')),
                 'callback_data' => '/addHop',
             ],
+            [
+                'text'          => $this->i18n('cdn') . ': ' . (!empty($p['linkdomain']) ? $p['linkdomain'] : $this->i18n('off')),
+                'callback_data' => '/addLinkDomain',
+            ],
         ];
         $data[] = [
             [
-                'text'          => $p['linkdomain'] ?? $this->i18n('cdn'),
-                'callback_data' => '/addLinkDomain',
+                'text'          => $this->i18n('routes'),
+                'callback_data' => "/routes",
+            ],
+            [
+                'text'          => $this->i18n('tun lists'),
+                'callback_data' => "/tun",
+            ],
+            [
+                'text'          => $this->i18n('hosts') . ': ' . count((array) ($p['hosts'] ?? [])),
+                'callback_data' => '/xtlshosts',
             ],
         ];
         $data[] = [
@@ -7362,25 +9099,6 @@ DNS-over-HTTPS with IP:
             ],
         ];
 
-        $ip_count      = ($p['ip_count'] ?? 0) ?: 1;
-        $hwidEnabled   = !empty($p['hwid_limit_enabled']);
-        $defaultHwids  = max(1, (int) (($p['hwid_device_count'] ?? 0) ?: 1));
-        $data[] = [
-            [
-                'text'          => $this->i18n('ip limit') . ' ' . (!empty($p['ip_limit']) ? ": {$p['ip_limit']} sec & $ip_count" : $this->i18n('off')),
-                'callback_data' => "/setIpLimit",
-            ],
-        ];
-        $data[] = [
-            [
-                'text'          => $this->i18n('hwid limit') . ': ' . $this->i18n($hwidEnabled ? 'on' : 'off') . " ({$defaultHwids})",
-                'callback_data' => '/toggleHwidLimit xray',
-            ],
-            [
-                'text'          => $this->i18n('set hwid devices count'),
-                'callback_data' => '/setHwidDevices xray',
-            ],
-        ];
         if (($p['transport'] ?? '') == 'Reality') {
             $data[] = [
                 [
@@ -7405,16 +9123,6 @@ DNS-over-HTTPS with IP:
             [
                 'text'          => $this->i18n('mihomo templates'),
                 'callback_data' => "/templates clash",
-            ],
-        ];
-        $data[] = [
-            [
-                'text'          => $this->i18n('routes'),
-                'callback_data' => "/routes",
-            ],
-            [
-                'text'          => $this->i18n('tun lists'),
-                'callback_data' => "/tun",
             ],
         ];
         $on = $off = 0;
@@ -7690,11 +9398,27 @@ DNS-over-HTTPS with IP:
 
     public function warpStatus()
     {
-        // трафик из контейнера wp уже заворачивается в WARP (policy routing от wg-quick),
-        // поэтому проверяем выход прямо в нём: IP-литерал вместо имени — без DNS,
-        // и не зависим от socks-прокси и от контейнера xr (wget есть в busybox образа wp)
-        $st = $this->dockerExecOut('wget -q -O - -T 5 https://1.1.1.1/cdn-cgi/trace', 'wp');
-        return preg_match('~warp=(\w+)~', $st, $m) ? trim($m[1]) : 'off';
+        return preg_match('~warp=(\w+)~', $this->warpTrace(), $m) ? trim($m[1]) : 'off';
+    }
+
+    // Трейс WARP через IPv4-литерал: без DNS и без Go-клиента wgcf (он выбирает AAAA и висит,
+    // когда IPv6 в туннеле чёрный). Результат кешируем, чтобы меню не ждало сеть каждый рендер.
+    public function warpTrace($timeout = 4)
+    {
+        static $cache = [];
+        $timeout      = max(2, (int) $timeout);
+        if (!empty($cache['t']) && $cache['t'] + 60 > time()) {
+            return $cache['v'];
+        }
+        if (!$this->serviceRunning('wp', true)) {
+            return '';
+        }
+        $cmd   = 'timeout ' . ($timeout + 2) . ' sh -c "if command -v curl >/dev/null 2>&1; then '
+            . 'curl -4 -s --connect-timeout ' . $timeout . ' --max-time ' . $timeout . ' https://1.1.1.1/cdn-cgi/trace; else '
+            . 'wget -q -O - -T ' . $timeout . ' https://1.1.1.1/cdn-cgi/trace; fi"';
+        $body  = (string) $this->dockerExecOut($cmd, 'wp');
+        $cache = ['t' => time(), 'v' => $body];
+        return $body;
     }
 
     public function analyzeXray()
@@ -7809,19 +9533,40 @@ DNS-over-HTTPS with IP:
         $p      = $this->getPacConf();
         $c      = @file_get_contents('/etc/warp/wgcf-profile.conf') ?: 'not registered';
         $a      = @file_get_contents('/etc/warp/wgcf-account.toml') ?: 'not registered';
-        $trace  = $this->dockerExec('wgcf trace', 'wp');
-        $status = trim($trace['out']);
-
-        // контейнер не запущен или wgcf недоступен — показываем причину, а не пустой статус
-        if ($status === '' && $trace['err'] !== '') {
-            $status = 'error: ' . trim($trace['err']);
+        $wpUp   = $this->serviceRunning('wp');
+        // wgcf trace не используем: Go-клиент выбирает AAAA и висит, если IPv6 в туннеле чёрный
+        $status = $wpUp ? trim((string) $this->warpTrace(6)) : '';
+        if ($status === '') {
+            $status = $wpUp ? 'no answer from WARP (timeout)' : $this->i18n('container down');
         }
+        // handshake читаем локально, без сети (имя интерфейса = basename профиля, поэтому wg show all)
+        $hs    = $wpUp ? trim((string) $this->dockerExecOut('wg show all latest-handshakes 2>/dev/null | head -1', 'wp')) : '';
+        $hsMsg = 'none';
+        if ($hs !== '' && preg_match('~^(\S+)\s+\S+\s+(\d+)$~', $hs, $m)) {
+            $age   = time() - (int) $m[2];
+            $hsMsg = $m[1] . ': ' . ($age > 0 ? $age . 's ago' : 'now');
+        } elseif ($hs !== '') {
+            $hsMsg = $hs;
+        }
+        // эндпоинт WARP, к которому реально подключён туннель
+        $ep = $wpUp ? trim((string) $this->dockerExecOut('wg show all endpoints 2>/dev/null | head -1', 'wp')) : '';
 
         $text[] = "Menu -> " . $this->i18n('warp');
         $text[] = "status: <pre>{$status}</pre>";
+        $text[] = "handshake: <code>{$hsMsg}</code>";
+        if ($ep !== '' && preg_match('~^(\S+)\s+\S+\s+(\S+)$~', $ep, $m)) {
+            $text[] = "endpoint: <code>{$m[2]}</code>";
+        }
+        $text[] = "mode: <code>ipv4 only</code>";
         $text[] = "key: <code>{$p['warp']}</code>";
         $text[] = "<pre>$a</pre>";
         $text[] = "<pre>$c</pre>";
+        $data[] = [
+            [
+                'text'          => $this->i18n('warp generator'),
+                'callback_data' => '/warpGen',
+            ],
+        ];
         $data[] = [
             [
                 'text'          => $this->i18n('set key'),
@@ -7840,6 +9585,159 @@ DNS-over-HTTPS with IP:
             implode("\n", $text ?: ['...']),
             $data ?: false,
         );
+    }
+
+    // генератор независимого WARP-конфига: регистрация в temp-каталоге контейнера wp,
+    // серверный /etc/warp и его туннель не трогаем
+    public function warpGen()
+    {
+        $chat = $this->input['chat'];
+        $pac  = $this->getPacConf();
+        $now  = time();
+        $cnt  = (int) ($pac['warpgen_count'] ?? 0);
+        if ($now - (int) ($pac['warpgen_time'] ?? 0) > 3600) {
+            $cnt = 0;
+        }
+        // регистрации идут с IP сервера и делят лимиты CF с серверным аккаунтом
+        if ($cnt >= 10) {
+            $this->send($chat, "@{$this->input['username']} " . $this->i18n('warp generator limit'), $this->input['message_id']);
+            $this->warp();
+            return;
+        }
+        $pac['warpgen_count'] = $cnt + 1;
+        $pac['warpgen_time']  = $now;
+        $this->setPacConf($pac);
+
+        $reg  = $this->warpRegister();
+        $node = empty($reg['profile']) ? null : $this->parseWireguardConf($reg['profile']);
+        if (empty($node)) {
+            $this->send($chat, "@{$this->input['username']} " . $this->i18n('warp generator error'), $this->input['message_id']);
+            $this->warp();
+            return;
+        }
+        // reserved (первые 3 байта client_id) нужен части клиентов, в .conf его нет
+        $reserved = [];
+        if (!empty($reg['client'])) {
+            $raw = base64_decode((string) $reg['client'], true);
+            if (is_string($raw) && strlen($raw) >= 3) {
+                $reserved = [ord($raw[0]), ord($raw[1]), ord($raw[2])];
+            }
+        }
+        $i1   = $this->warpI1();
+        $conf = $this->warpConfText($node, $i1, $reserved);
+
+        $this->sendFile(
+            $chat,
+            new CURLStringFile($conf, 'warp-awg-' . date('dmy-Hi') . '.conf', 'text/plain'),
+            to: $this->input['message_id'],
+        );
+
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('warp') . ' -> ' . $this->i18n('warp generator');
+        $text[] = $this->i18n('warp generator note');
+        $text[] = '<pre>' . htmlspecialchars($conf) . '</pre>';
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('one more'),
+                    'callback_data' => '/warpGen',
+                ],
+            ],
+            [
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => '/warp',
+                ],
+            ],
+        ];
+        $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $text), $data);
+    }
+
+    // регистрация отдельного аккаунта в контейнере wp: temp-каталог, /etc/warp не трогаем
+    protected function warpRegister(): array
+    {
+        $cmd = 'd=$(mktemp -d /tmp/warpgen.XXXXXX); cd "$d"; '
+            . 'out=$(wgcf register --accept-tos 2>&1); rc=$?; '
+            . 'if [ $rc -eq 0 ]; then out=$(wgcf generate 2>&1); rc=$?; fi; '
+            . 'if [ $rc -ne 0 ]; then echo "===ERROR==="; printf "%s\\n" "$out" | tail -n 5; '
+            . 'else echo "===PROFILE==="; cat wgcf-profile.conf; '
+            . 'echo "===CLIENT==="; grep -E "^client_id" wgcf-account.toml; fi; '
+            . 'cd /; rm -rf "$d"';
+        $r   = $this->dockerExec($cmd, 'wp');
+        $out = (string) ($r['out'] ?? '');
+        if ($out === '' || str_contains($out, '===ERROR===')) {
+            return ['profile' => '', 'client' => '', 'error' => trim($out)];
+        }
+        $profile = $client = '';
+        if (preg_match('~===PROFILE===\R(.*?)(?:\R===CLIENT===|$)~s', $out, $m)) {
+            $profile = trim($m[1]);
+        }
+        if (preg_match('~===CLIENT===\R[^\r\n]*?client_id\s*=\s*"?([^"\r\n]+)"?~s', $out, $m)) {
+            $client = trim($m[1]);
+        }
+        return ['profile' => $profile, 'client' => $client, 'error' => ''];
+    }
+
+    // маски amnezia (signature-пакеты I1): первая активная, остальные комментариями
+    protected function warpI1(): array
+    {
+        $list = [];
+        for ($i = 0; $i < 3; $i++) {
+            $hex = '';
+            for ($j = 0; $j < 32; $j++) {
+                $hex .= sprintf('%02x', random_int(0, 255));
+            }
+            $list[] = '<b 0x' . $hex . '>';
+        }
+        return $list;
+    }
+
+    // AWG-конфиг для клиента: обфускация только signature-пакетами,
+    // заголовки WG остаются стандартными (1-4), иначе Cloudflare не примет хендшейк
+    protected function warpConfText(array $n, array $i1, array $reserved = []): string
+    {
+        $lines = ['[Interface]', 'PrivateKey = ' . $n['private']];
+        foreach ((array) $n['address'] as $a) {
+            $lines[] = 'Address = ' . $a;
+        }
+        $lines[] = 'DNS = 1.1.1.1';
+        $lines[] = 'MTU = ' . (!empty($n['mtu']) ? (int) $n['mtu'] : 1280);
+        $lines[] = '';
+        $lines[] = '# amnezia: добавлен только signature-пакет (I1), заголовки WG не меняем —';
+        $lines[] = '# H1-H4 остаются 1-4, S/J по нулям, иначе Cloudflare отбросит хендшейк';
+        $lines[] = 'Jc = 0';
+        $lines[] = 'Jmin = 0';
+        $lines[] = 'Jmax = 0';
+        $lines[] = 'S1 = 0';
+        $lines[] = 'S2 = 0';
+        $lines[] = 'H1 = 1';
+        $lines[] = 'H2 = 2';
+        $lines[] = 'H3 = 3';
+        $lines[] = 'H4 = 4';
+        $lines[] = 'I1 = ' . ($i1[0] ?? '<b 0x00>');
+        $lines[] = '';
+        $lines[] = '[Peer]';
+        $lines[] = 'PublicKey = ' . $n['public'];
+        $lines[] = 'AllowedIPs = 0.0.0.0/0';
+        $lines[] = 'AllowedIPs = ::/0';
+        $lines[] = 'Endpoint = ' . $n['host'] . ':' . $n['port'];
+        $lines[] = 'PersistentKeepalive = 25';
+        $lines[] = '';
+        $lines[] = '# если DPI режет — попробуйте другую маску (замените I1 выше):';
+        $lines[] = '# I1 = ' . ($i1[1] ?? '<b 0x00>');
+        $lines[] = '# I1 = ' . ($i1[2] ?? '<b 0x00>');
+        $lines[] = '#';
+        $lines[] = '# альтернативные эндпоинты:';
+        foreach (['162.159.192.1:2408', '162.159.195.1:2408', '188.114.96.1:2408', 'engage.cloudflareclient.com:2408'] as $ep) {
+            $lines[] = '# Endpoint = ' . $ep;
+        }
+        if (!empty($reserved)) {
+            $lines[] = '#';
+            $lines[] = '# reserved (для mihomo/sing-box): ' . implode(',', $reserved);
+        }
+        $lines[] = '#';
+        $lines[] = '# конфиг одноразовый и независим от серверного WARP — на сервере он не используется';
+        return implode("\n", $lines) . "\n";
     }
 
     public function choiceTemplate($arg)
@@ -7942,6 +9840,15 @@ DNS-over-HTTPS with IP:
         $text[] = "\nxray config: <pre><code>$xr</code></pre>";
         $text[] = "sing-box config: <pre><code>$si</code></pre>";
         $text[] = "mihomo config: <pre><code>$cl</code></pre>";
+
+        $profiles = $this->extProfiles($pac);
+        if (!empty($profiles)) {
+            $text[] = "\nexternal outbounds profiles:";
+            foreach ($profiles as $n => $link) {
+                $name   = htmlspecialchars($this->outboundName((array) $this->parseNode($link), $link, 'ext' . ($n + 1)), ENT_QUOTES, 'UTF-8');
+                $text[] = "<a href='$scheme://{$domain}/pac$hash?t=s&s={$c['id']}&e=" . ($n + 1) . "'>profile: $name</a>";
+            }
+        }
 
         $text[]   = "sing-box windows: <a href='$scheme://{$domain}/pac$hash?t=si&r=w&s={$c['id']}'>windows service</a>";
         $st       = $this->getXrayStats();
@@ -8324,6 +10231,7 @@ DNS-over-HTTPS with IP:
         parse_str($parts['query'] ?? '', $q);
         $asBool = fn($v) => in_array(strtolower((string) $v), ['1', 'true', 'yes'], true);
         $n      = [
+            'proto'      => 'vless',
             'uuid'       => $uuid,
             'host'       => $parts['host'],
             'port'       => (int) ($parts['port'] ?? 443),
@@ -8358,8 +10266,308 @@ DNS-over-HTTPS with IP:
         return $n;
     }
 
+    // wireguard:// | wg:// | awg:// | amnezia:// | amneziawg://
+    // ключ@host:port?publickey=...&address=10.0.0.2/32[&psk=..][&mtu=..][&reserved=0,0,0][&jc=..&s1=..&h1=..]
+    // разбираем вручную: base64-ключи содержат '/' и '+', на которых parse_url/parse_str ломаются
+    public function parseWireguardLink(string $link)
+    {
+        $link = trim($link);
+        if (!preg_match('~^(wireguard|wg|awg|amnezia|amneziawg)://([^@]+)@([^/?]+)(?:\?([^#]*))?(?:#.*)?$~i', $link, $m)) {
+            return null;
+        }
+        $private = rawurldecode($m[2]);
+        $host    = '';
+        $port    = 0;
+        if (preg_match('~^\[(.+)\]:(\d+)$~', $m[3], $hp)) {
+            $host = $hp[1];
+            $port = (int) $hp[2];
+        } elseif (preg_match('~^([^:]+):(\d+)$~', $m[3], $hp)) {
+            $host = $hp[1];
+            $port = (int) $hp[2];
+        }
+        if ($host === '' || empty($port)) {
+            return null;
+        }
+        // rawurldecode, а не parse_str: '+' в значениях должен остаться плюсом
+        $q = [];
+        foreach (explode('&', $m[4] ?? '') as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            [$k, $v] = array_pad(explode('=', $pair, 2), 2, '');
+            $q[rawurldecode($k)] = rawurldecode($v);
+        }
+        $pick = function (array $keys) use ($q) {
+            foreach ($keys as $k) {
+                if (isset($q[$k]) && $q[$k] !== '') {
+                    return (string) $q[$k];
+                }
+            }
+            return '';
+        };
+        $address = $pick(['address', 'ip', 'local_address', 'local-address']);
+        $reserved = $pick(['reserved']);
+        $n       = [
+            'proto'     => 'wireguard',
+            'private'   => $private,
+            'host'      => $host,
+            'port'      => $port,
+            'public'    => $pick(['publickey', 'publicKey', 'public_key', 'peer', 'peer_public_key', 'peerPublicKey']),
+            'address'   => $address === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $address)))),
+            'psk'       => $pick(['psk', 'presharedkey', 'preshared_key', 'pre_shared_key', 'pre-shared-key']),
+            'mtu'       => (int) $pick(['mtu']),
+            'keepalive' => (int) $pick(['keepalive', 'persistentkeepalive', 'persistent_keepalive']),
+            'reserved'  => $reserved === '' ? [] : array_values(array_map('intval', array_filter(array_map('trim', explode(',', $reserved)), fn($v) => $v !== ''))),
+            'amnezia'   => [],
+        ];
+        foreach (['jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4', 'h1', 'h2', 'h3', 'h4'] as $k) {
+            $v = $pick([$k]);
+            if ($v !== '') {
+                $n['amnezia'][$k] = (int) $v;
+            }
+        }
+        $i1 = $pick(['i1']);
+        if ($i1 !== '') {
+            $n['amnezia']['i1'] = $i1;
+        }
+        // amnezia: либо схема awg/amnezia, либо присутствуют её параметры
+        if (in_array(strtolower($m[1]), ['awg', 'amnezia', 'amneziawg'], true) || !empty($n['amnezia'])) {
+            $n['proto'] = 'amnezia';
+        }
+        if ($n['private'] === '' || $n['public'] === '' || empty($n['address'])) {
+            return null;
+        }
+        return $n;
+    }
+
+    // общий конструктор узла wireguard/amnezia из «сырых» полей (conf/json)
+    public function wireguardNode(array $raw): ?array
+    {
+        $address = [];
+        foreach (explode(',', (string) ($raw['address'] ?? '')) as $a) {
+            $a = trim($a);
+            if ($a === '') {
+                continue;
+            }
+            if (!str_contains($a, '/')) {
+                $a .= str_contains($a, ':') ? '/128' : '/32';
+            }
+            $address[] = $a;
+        }
+        $host = '';
+        $port = 0;
+        if (preg_match('~^\[(.+)\]:(\d+)$~', trim((string) ($raw['endpoint'] ?? '')), $m) || preg_match('~^([^:]+):(\d+)$~', trim((string) ($raw['endpoint'] ?? '')), $m)) {
+            $host = $m[1];
+            $port = (int) $m[2];
+        }
+        $amnezia = [];
+        foreach ((array) ($raw['amnezia'] ?? []) as $k => $v) {
+            $k = strtolower((string) $k);
+            if ($v === '' || $v === null) {
+                continue;
+            }
+            $amnezia[$k] = ctype_digit((string) $v) ? (int) $v : (string) $v;
+        }
+        $reserved = $raw['reserved'] ?? [];
+        if (is_string($reserved)) {
+            $reserved = $reserved === '' ? [] : array_map('intval', array_filter(array_map('trim', explode(',', $reserved)), fn($v) => $v !== ''));
+        }
+        if ($host === '' || empty($port) || empty($address) || empty($raw['private']) || empty($raw['public'])) {
+            return null;
+        }
+        return [
+            'proto'     => empty($amnezia) ? 'wireguard' : 'amnezia',
+            'private'   => (string) $raw['private'],
+            'host'      => $host,
+            'port'      => $port,
+            'public'    => (string) $raw['public'],
+            'address'   => $address,
+            'psk'       => (string) ($raw['psk'] ?? ''),
+            'mtu'       => (int) ($raw['mtu'] ?? 0),
+            'keepalive' => (int) ($raw['keepalive'] ?? 0),
+            'reserved'  => array_values((array) $reserved),
+            'amnezia'   => $amnezia,
+        ];
+    }
+
+    // полный конфиг wg-quick / AmneziaWG (.conf) → узел
+    public function parseWireguardConf(string $text): ?array
+    {
+        $text = trim($text);
+        if ($text === '' || !preg_match('~\[\s*interface\s*\]~i', $text)) {
+            return null;
+        }
+        $sec = [];
+        $cur = '';
+        foreach (preg_split('~\R~u', $text) as $line) {
+            $line = trim($line);
+            if ($line === '' || $line[0] === '#' || $line[0] === ';') {
+                continue;
+            }
+            if (preg_match('~^\[\s*([a-z ]+?)\s*\]$~i', $line, $m)) {
+                $cur          = strtolower(trim($m[1]));
+                $sec[$cur]    = $sec[$cur] ?? [];
+                continue;
+            }
+            if ($cur === '' || !str_contains($line, '=')) {
+                continue;
+            }
+            [$k, $v] = explode('=', $line, 2);
+            $k       = strtolower(trim($k));
+            $v       = trim($v);
+            // address/dns/allowedips могут идти несколькими строками (IPv4 + IPv6)
+            if (in_array($k, ['address', 'dns', 'allowedips'], true) && !empty($sec[$cur][$k])) {
+                $sec[$cur][$k] .= ', ' . $v;
+                continue;
+            }
+            $sec[$cur][$k] = $v;
+        }
+        $if   = $sec['interface'] ?? [];
+        $peer = $sec['peer'] ?? [];
+        $am   = [];
+        foreach (['jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4', 'h1', 'h2', 'h3', 'h4', 'i1'] as $k) {
+            if (isset($if[$k]) && $if[$k] !== '') {
+                $am[$k] = $if[$k];
+            }
+        }
+        return $this->wireguardNode([
+            'private'   => $if['privatekey'] ?? '',
+            'public'    => $peer['publickey'] ?? '',
+            'address'   => $if['address'] ?? '',
+            'endpoint'  => $peer['endpoint'] ?? '',
+            'psk'       => $peer['presharedkey'] ?? '',
+            'mtu'       => $if['mtu'] ?? '',
+            'keepalive' => $peer['persistentkeepalive'] ?? '',
+            'reserved'  => $if['reserved'] ?? '',
+            'amnezia'   => $am,
+        ]);
+    }
+
+    // JSON из AmneziaVPN (в т.ч. вложенный last_config) → узел
+    public function parseWireguardJson(string $text): ?array
+    {
+        $text = trim($text);
+        if ($text === '' || $text[0] !== '{') {
+            return null;
+        }
+        $j = json_decode($text, true);
+        if (!is_array($j)) {
+            return null;
+        }
+        foreach (($j['containers'] ?? []) as $c) {
+            if (!is_array($c)) {
+                continue;
+            }
+            foreach (['awg', 'amnezia', 'wireguard', 'wg'] as $k) {
+                if (!empty($c[$k]['last_config'])) {
+                    $inner = json_decode((string) $c[$k]['last_config'], true);
+                    if (is_array($inner)) {
+                        $j = $inner;
+                        break 2;
+                    }
+                }
+            }
+        }
+        $norm = [];
+        foreach ($j as $k => $v) {
+            if (!is_array($v)) {
+                $norm[strtolower((string) $k)] = $v;
+            }
+        }
+        $pick = function (array $keys) use ($norm) {
+            foreach ($keys as $k) {
+                $k = strtolower($k);
+                if (isset($norm[$k]) && $norm[$k] !== '') {
+                    return (string) $norm[$k];
+                }
+            }
+            return '';
+        };
+        $am = [];
+        foreach (['jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4', 'h1', 'h2', 'h3', 'h4', 'i1'] as $k) {
+            $v = $pick([$k]);
+            if ($v !== '') {
+                $am[$k] = $v;
+            }
+        }
+        $server = $pick(['server_host', 'server', 'host']);
+        $port   = $pick(['server_port', 'port']);
+        return $this->wireguardNode([
+            'private'   => $pick(['client_priv_key', 'private_key', 'privatekey']),
+            'public'    => $pick(['server_pub_key', 'public_key', 'publickey']),
+            'address'   => $pick(['client_ip', 'address', 'ip']),
+            'endpoint'  => $pick(['endpoint']) ?: ($server !== '' && $port !== '' ? "$server:$port" : ''),
+            'psk'       => $pick(['psk_key', 'psk', 'preshared_key']),
+            'mtu'       => $pick(['mtu']),
+            'keepalive' => $pick(['keepalive', 'persistent_keepalive']),
+            'reserved'  => $pick(['reserved']),
+            'amnezia'   => $am,
+        ]);
+    }
+
+    // узел wireguard/amnezia → каноническая ссылка (ключи и значения url-кодируются)
+    public function wireguardLink(array $n): string
+    {
+        $q = [
+            'publickey' => (string) $n['public'],
+            'address'   => implode(',', (array) $n['address']),
+        ];
+        if (!empty($n['psk'])) {
+            $q['psk'] = (string) $n['psk'];
+        }
+        if (!empty($n['mtu'])) {
+            $q['mtu'] = (string) $n['mtu'];
+        }
+        if (!empty($n['keepalive'])) {
+            $q['keepalive'] = (string) $n['keepalive'];
+        }
+        if (!empty($n['reserved'])) {
+            $q['reserved'] = implode(',', (array) $n['reserved']);
+        }
+        foreach ((array) ($n['amnezia'] ?? []) as $k => $v) {
+            $q[strtolower((string) $k)] = (string) $v;
+        }
+        $query = [];
+        foreach ($q as $k => $v) {
+            $query[] = rawurlencode((string) $k) . '=' . rawurlencode($v);
+        }
+        $host = str_contains((string) $n['host'], ':') ? '[' . trim((string) $n['host'], '[]') . ']' : (string) $n['host'];
+        $scheme = ($n['proto'] ?? '') === 'amnezia' ? 'awg' : 'wireguard';
+        return $scheme . '://' . rawurlencode((string) $n['private']) . '@' . $host . ':' . (int) $n['port'] . '?' . implode('&', $query);
+    }
+
+    // вставленный текст → каноническая ссылка (полный конфиг тоже принимается)
+    public function normalizeOutbound(string $text): ?string
+    {
+        $text = trim($text);
+        $node = $this->parseNode($text);
+        if (empty($node)) {
+            return null;
+        }
+        if (preg_match('~^(vless|wireguard|wg|awg|amnezia|amneziawg)://~i', $text)) {
+            return $text;
+        }
+        return (($node['proto'] ?? 'vless') === 'vless') ? $text : $this->wireguardLink($node);
+    }
+
+    // vless-ссылка | wireguard/amnezia-ссылка | полный конфиг (.conf / json)
+    public function parseNode(string $text)
+    {
+        if (!empty($node = $this->parseVlessLink($text))) {
+            return $node;
+        }
+        if (!empty($node = $this->parseWireguardLink($text))) {
+            return $node;
+        }
+        return $this->parseWireguardConf($text) ?? $this->parseWireguardJson($text);
+    }
+
     public function hopOutbound(array $n, string $type, string $tag = 'hop')
     {
+        // wireguard/amnezia собирается отдельно: vless-билдеры для них не годятся
+        if (($n['proto'] ?? 'vless') !== 'vless') {
+            return $this->hopOutboundWireguard($n, $type, $tag);
+        }
         switch ($type) {
             case 'v2ray':
                 return $this->hopOutboundXray($n, $tag);
@@ -8367,6 +10575,120 @@ DNS-over-HTTPS with IP:
                 return $this->hopOutboundSing($n, $tag);
             case 'clash':
                 return $this->hopOutboundClash($n, $tag);
+        }
+    }
+
+    // wireguard/amnezia: mihomo умеет и то и другое, sing-box и xray — только чистый wireguard
+    public function hopOutboundWireguard(array $n, string $type, string $tag = 'hop')
+    {
+        $amnezia = ($n['proto'] ?? '') === 'amnezia';
+        $v4      = $v6 = '';
+        foreach (($n['address'] ?? []) as $a) {
+            $a = (string) $a;
+            if (str_contains($a, ':')) {
+                $v6 = $v6 ?: $a;
+            } else {
+                $v4 = $v4 ?: $a;
+            }
+        }
+        switch ($type) {
+            case 'clash':
+                $proxy = [
+                    'name'        => $tag,
+                    'type'        => 'wireguard',
+                    'server'      => $n['host'],
+                    'port'        => $n['port'],
+                    'private-key' => $n['private'],
+                    'public-key'  => $n['public'],
+                    'allowed-ips' => ['0.0.0.0/0', '::/0'],
+                    'udp'         => true,
+                ];
+                if ($v4 !== '') {
+                    $proxy['ip'] = preg_replace('~/.*$~', '', $v4);
+                }
+                if ($v6 !== '') {
+                    $proxy['ipv6'] = preg_replace('~/.*$~', '', $v6);
+                }
+                if (!empty($n['psk'])) {
+                    $proxy['pre-shared-key'] = $n['psk'];
+                }
+                if (!empty($n['mtu'])) {
+                    $proxy['mtu'] = $n['mtu'];
+                }
+                if (!empty($n['keepalive'])) {
+                    $proxy['persistent-keepalive'] = $n['keepalive'];
+                }
+                if (!empty($n['reserved'])) {
+                    $proxy['reserved'] = $n['reserved'];
+                }
+                if ($amnezia) {
+                    $proxy['amnezia-wg-option'] = $n['amnezia'];
+                }
+                return $proxy;
+
+            case 'sing':
+                if ($amnezia) {
+                    return null;
+                }
+                // sing-box 1.11+: wireguard живёт в endpoints (outbound удалён в 1.13.0)
+                $peer = [
+                    'address'     => $n['host'],
+                    'port'        => $n['port'],
+                    'public_key'  => $n['public'],
+                    'allowed_ips' => ['0.0.0.0/0', '::/0'],
+                ];
+                if (!empty($n['psk'])) {
+                    $peer['pre_shared_key'] = $n['psk'];
+                }
+                if (!empty($n['keepalive'])) {
+                    $peer['persistent_keepalive_interval'] = $n['keepalive'];
+                }
+                if (!empty($n['reserved'])) {
+                    $peer['reserved'] = array_values((array) $n['reserved']);
+                }
+                $out = [
+                    'type'        => 'wireguard',
+                    'tag'         => $tag,
+                    'address'     => array_values((array) $n['address']),
+                    'private_key' => $n['private'],
+                    'peers'       => [$peer],
+                ];
+                if (!empty($n['mtu'])) {
+                    $out['mtu'] = $n['mtu'];
+                }
+                return $out;
+
+            case 'v2ray':
+                if ($amnezia) {
+                    return null;
+                }
+                $peer = [
+                    'publicKey'  => $n['public'],
+                    'endpoint'   => $n['host'] . ':' . $n['port'],
+                    'allowedIPs' => ['0.0.0.0/0', '::/0'],
+                ];
+                if (!empty($n['psk'])) {
+                    $peer['preSharedKey'] = $n['psk'];
+                }
+                if (!empty($n['keepalive'])) {
+                    $peer['keepAlive'] = $n['keepalive'];
+                }
+                $settings = [
+                    'secretKey' => $n['private'],
+                    'address'   => array_values((array) $n['address']),
+                    'peers'     => [$peer],
+                ];
+                if (!empty($n['mtu'])) {
+                    $settings['mtu'] = $n['mtu'];
+                }
+                if (!empty($n['reserved'])) {
+                    $settings['reserved'] = array_values((array) $n['reserved']);
+                }
+                return [
+                    'tag'      => $tag,
+                    'protocol' => 'wireguard',
+                    'settings' => $settings,
+                ];
         }
     }
 
@@ -8561,94 +10883,437 @@ DNS-over-HTTPS with IP:
         return $proxy;
     }
 
-    public function applyHop(array $c, ?int $index, array $pac, string $type, string $mode): array
+    // диалер вешается на основной outbound, внешние аутбаунды добавляются в конец списка.
+    // плейсхолдеры в шаблонах больше не нужны: всё зависит от наличия/включённости в настройках
+    public function applyOutbounds(array $c, ?int $index, array $pac, string $type, string $mode): array
     {
-        $usesHop = str_contains(json_encode($c) ?: '', '~hop~');
-        $hopNode = empty($pac['hop']) ? null : $this->parseVlessLink($pac['hop']);
-
-        // шаблон сам решает, где применять диалер - через тег ~hop~
-        if ($usesHop) {
-            if (empty($hopNode)) {
-                return $this->stripHop($c, $mode);
-            }
-            $tag = $this->hopTag($c, $mode);
-            if (empty($hop = $this->hopOutbound($hopNode, $type, $tag))) {
-                return $this->stripHop($c, $mode);
-            }
-            return $this->injectHop($c, $mode, $tag, $hop);
-        }
-
-        // шаблоны без ~hop~: диалер вешается на основной outbound
         $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
         $name = $mode == 'cl' ? 'name' : 'tag';
-        if ($index === null || empty($hopNode) || in_array('hop', array_column($c[$key] ?? [], $name), true)) {
-            return $c;
+        // тег основного outbound'а: на него вешается диалер и его подменяет профиль из ?e=
+        $main = $index !== null ? (string) ($c[$key][$index][$name] ?? '') : '';
+
+        $hopTag = '';
+        if (!empty($pac['hop']) && !empty($hopNode = $this->parseNode($pac['hop']))) {
+            $tag = $this->outboundTag($c, $mode, $this->outboundName($hopNode, $pac['hop'], 'hop'));
+            if (!empty($hop = $this->hopOutbound($hopNode, $type, $tag))) {
+                // в sing-box wireguard теперь endpoint, а не outbound
+                if ($mode == 'si' && ($hopNode['proto'] ?? 'vless') !== 'vless') {
+                    $c['endpoints'][] = $hop;
+                } else {
+                    $c[$key][] = $hop;
+                }
+                $hopTag = $tag;
+                if ($index !== null && isset($c[$key][$index])) {
+                    $c[$key][$index] = $this->setDialer($c[$key][$index], $mode, $tag);
+                }
+            }
         }
-        if (empty($hop = $this->hopOutbound($hopNode, $type, 'hop')) || !isset($c[$key][$index])) {
-            return $c;
+
+        $ext    = [];
+        $extSel = [];
+        $this->extTags = [];
+        foreach ($this->extProfiles($pac) as $link) {
+            $node = $this->parseNode($link);
+            if (empty($node)) {
+                continue;
+            }
+            $name      = $this->outboundName($node, $link, 'ext' . (count($ext) + 1));
+            $tag       = $this->outboundTag($c, $mode, $name);
+            $endpoint  = $mode == 'si' && ($node['proto'] ?? 'vless') !== 'vless';
+            if (empty($out = $this->hopOutbound($node, $type, $tag))) {
+                continue;
+            }
+            // диалер задан — внешние узлы тоже пускаем через него.
+            // wireguard/amnezia не цепляем: UDP-туннель через прокси не провести
+            if ($hopTag !== '' && !$endpoint) {
+                $out = $this->setDialer($out, $mode, $hopTag);
+            }
+            if ($endpoint) {
+                $c['endpoints'][] = $out;
+            } else {
+                $c[$key][] = $out;
+                $extSel[]  = $tag;
+            }
+            $ext[] = $tag;
+            $this->extTags[$link] = $tag;
         }
-        $c[$key][] = $hop;
-        switch ($mode) {
-            case 's':
-                $c['outbounds'][$index]['streamSettings']['sockopt']['dialerProxy'] = 'hop';
-                break;
-            case 'si':
-                $c['outbounds'][$index]['detour'] = 'hop';
-                break;
-            case 'cl':
-                $c['proxies'][$index]['dialer-proxy'] = 'hop';
-                break;
+
+        $c = $this->stripPlaceholders($c, $mode);
+        if (!empty($extSel) && !empty($pac['extgroup'])) {
+            $c = $this->extGroups($c, $mode, $extSel, $main);
         }
+
         return $c;
     }
 
-    public function hopTag(array $c, string $mode): string
+    // вешает диалер (цепочку) на outbound
+    public function setDialer(array $out, string $mode, string $tag): array
+    {
+        if ($tag === '') {
+            return $out;
+        }
+        switch ($mode) {
+            case 's':
+                $out['streamSettings']['sockopt']['dialerProxy'] = $tag;
+                break;
+            case 'si':
+                $out['detour'] = $tag;
+                break;
+            case 'cl':
+                $out['dialer-proxy'] = $tag;
+                break;
+        }
+        return $out;
+    }
+
+    public function outboundTag(array $c, string $mode, string $base): string
     {
         $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
         $name = $mode == 'cl' ? 'name' : 'tag';
         $used = array_column($c[$key] ?? [], $name);
-        $tag  = 'hop';
+        if ($mode == 'si') {
+            // в новых sing-box wireguard живёт в endpoints — теги должны быть уникальны и там
+            $used = array_merge($used, array_column($c['endpoints'] ?? [], $name));
+        }
+        $tag  = $base;
         $i    = 1;
         while (in_array($tag, $used, true)) {
-            $tag = 'hop' . (++$i);
+            $tag = $base . '-' . (++$i);
         }
         return $tag;
     }
 
-    public function injectHop(array $c, string $mode, string $tag, array $hop): array
+    // имя outbound'а берём из ссылки: #name, иначе домен/ip — чтобы в клиенте было видно, что это
+    public function outboundName(array $n, string $link, string $fallback): string
     {
-        $c    = json_decode(str_replace('~hop~', $tag, json_encode($c)), true);
-        $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
-        $name = $mode == 'cl' ? 'name' : 'tag';
-        foreach ($c[$key] ?? [] as $k => $v) {
-            if (($v[$name] ?? '') === $tag) {
-                $c[$key][$k] = $hop;
-                return $c;
-            }
+        $name = urldecode((string) parse_url(trim($link), PHP_URL_FRAGMENT));
+        if (trim($name) === '') {
+            $name = (string) ($n['host'] ?? '');
         }
-        $c[$key][] = $hop;
+        // управляющие символы ломают отображение в клиентах
+        $name = trim((string) preg_replace('~[\x00-\x1F\x7F]+~u', '', $name));
+        if ($name === '') {
+            return $fallback;
+        }
+        return mb_substr($name, 0, 40);
+    }
+
+    // добавляет внешние аутбаунды в группы/селектор/балансер, если опция включена
+    public function extGroups(array $c, string $mode, array $tags, string $main = ''): array
+    {
+        switch ($mode) {
+            case 'cl':
+                foreach ($c['proxy-groups'] ?? [] as $k => $g) {
+                    if (empty($g['proxies'])) {
+                        continue;
+                    }
+                    $c['proxy-groups'][$k]['proxies'] = array_values(array_unique(array_merge($g['proxies'], $tags)));
+                }
+                break;
+            case 'si':
+                $found = false;
+                foreach ($c['outbounds'] ?? [] as $k => $v) {
+                    if (empty($v['outbounds']) || !in_array($v['type'] ?? '', ['selector', 'urltest'], true)) {
+                        continue;
+                    }
+                    $c['outbounds'][$k]['outbounds'] = array_values(array_unique(array_merge($v['outbounds'], $tags)));
+                    $found = true;
+                }
+                // в шаблоне нет селектора — создаём его, иначе в sing-box клиентах переключать нечего
+                if (!$found && $main !== '') {
+                    $c = $this->extSelector($c, $main, $tags);
+                }
+                break;
+            case 's':
+                foreach ($c['routing']['balancers'] ?? [] as $k => $b) {
+                    if (empty($b['selector'])) {
+                        continue;
+                    }
+                    $c['routing']['balancers'][$k]['selector'] = array_values(array_unique(array_merge($b['selector'], $tags)));
+                }
+                break;
+        }
         return $c;
     }
 
-    public function stripHop(array $c, string $mode): array
+    // sing-box: селектор из основного outbound'а и внешних; правила переключаем позже
+    // (после addRuleSet, иначе rulessetlist перестанет находить правила по outbound)
+    public function extSelector(array $c, string $main, array $tags): array
     {
+        $tag = $this->outboundTag($c, 'si', 'auto');
+        $c['outbounds'][] = [
+            'type'      => 'selector',
+            'tag'       => $tag,
+            'outbounds' => array_values(array_unique(array_merge([$main], $tags))),
+            'default'   => $main,
+        ];
+        $this->extPending = ['main' => $main, 'tag' => $tag];
+        return $c;
+    }
+
+    // переключает правила шаблона с основного outbound'а на селектор
+    public function extRoutes(array $c): array
+    {
+        if (empty($this->extPending) || empty($this->extPending['main']) || empty($this->extPending['tag'])) {
+            return $c;
+        }
+        $main = (string) $this->extPending['main'];
+        $tag  = (string) $this->extPending['tag'];
+        $this->extPending = [];
+        foreach ($c['route']['rules'] ?? [] as $k => $r) {
+            if (($r['outbound'] ?? '') === $main) {
+                $c['route']['rules'][$k]['outbound'] = $tag;
+            }
+        }
+        return $c;
+    }
+
+    // включённые внешние аутбаунды в порядке списка (они же профили ?e=N)
+    public function extProfiles(array $pac): array
+    {
+        $list = [];
+        foreach (array_keys(array_filter($pac['externaloutbounds'] ?? [])) as $link) {
+            if (!empty($this->parseNode((string) $link))) {
+                $list[] = (string) $link;
+            }
+        }
+        return $list;
+    }
+
+    // значения из списков, у которых выбран внешний узел: [kind => [value => tag]]
+    public function listTargets(array $pac): array
+    {
+        $t   = ['domain' => [], 'ip' => [], 'process' => [], 'package' => []];
+        $src = [
+            'domain'  => $pac['includelist'] ?? [],
+            'ip'      => $pac['subnetlist'] ?? [],
+            'process' => $pac['processlist'] ?? [],
+            'package' => $pac['packagelist'] ?? [],
+        ];
+        foreach ($src as $kind => $list) {
+            foreach ($list as $value => $target) {
+                if (is_string($target) && !empty($this->extTags[$target])) {
+                    $t[$kind][(string) $value] = $this->extTags[$target];
+                }
+            }
+        }
+        return $t;
+    }
+
+    // off -> основной outbound -> внешние узлы -> off
+    public function nextListTarget($value, array $ext)
+    {
+        if (empty($value)) {
+            return true;
+        }
+        if (!is_string($value)) {
+            return $ext[0] ?? false;
+        }
+        $i = array_search($value, $ext, true);
+        return $i === false ? false : ($ext[$i + 1] ?? false);
+    }
+
+    public function listTargetName($value): string
+    {
+        if (!is_string($value) || $value === '') {
+            return '';
+        }
+        return $this->outboundName((array) $this->parseNode($value), $value, 'ext');
+    }
+
+    // xray: домены/подсети с выбранным узлом уезжают в отдельные правила
+    public function splitXrayTargets(array $c, array $t): array
+    {
+        if (empty($t['domain']) && empty($t['ip'])) {
+            return $c;
+        }
+        foreach ($c['routing']['rules'] ?? [] as $k => $rule) {
+            foreach (['domain' => 'domain', 'ip' => 'ip'] as $field => $kind) {
+                if (empty($rule[$field]) || !is_array($rule[$field])) {
+                    continue;
+                }
+                $stay = $move = [];
+                foreach ($rule[$field] as $value) {
+                    if (isset($t[$kind][$value])) {
+                        $move[$t[$kind][$value]][] = $value;
+                    } else {
+                        $stay[] = $value;
+                    }
+                }
+                if (empty($move)) {
+                    continue;
+                }
+                $c['routing']['rules'][$k][$field] = $stay;
+                foreach ($move as $tag => $values) {
+                    $c['routing']['rules'][] = [
+                        'type'        => $rule['type'] ?? 'field',
+                        'outboundTag' => $tag,
+                        $field        => $values,
+                    ];
+                }
+            }
+            if (
+                empty($c['routing']['rules'][$k]['domain'])
+                && empty($c['routing']['rules'][$k]['ip'])
+                && empty(array_diff(array_keys($rule), ['type', 'outboundTag', 'domain', 'ip']))
+            ) {
+                unset($c['routing']['rules'][$k]);
+            }
+        }
+        if (!empty($c['routing']['rules'])) {
+            $c['routing']['rules'] = array_values($c['routing']['rules']);
+        }
+        return $c;
+    }
+
+    // sing-box: списки лежат в createruleset — режем и правила, и содержимое rule-set'а
+    public function splitSingTargets(array $route, array $t): array
+    {
+        $map = ['domain_suffix' => 'domain', 'ip_cidr' => 'ip', 'process_name' => 'process', 'package_name' => 'package'];
+        $add = [];
+        foreach ($route['rules'] ?? [] as $k => $rule) {
+            if (empty($rule['createruleset']) || !is_array($rule['createruleset'])) {
+                continue;
+            }
+            foreach ($rule['createruleset'] as $ri => $set) {
+                $base = (string) ($set['name'] ?? '');
+                if ($base === '') {
+                    continue;
+                }
+                $move = [];
+                foreach ($set['rules'] ?? [] as $rj => $r) {
+                    foreach ($map as $field => $kind) {
+                        if (empty($r[$field]) || !is_array($r[$field])) {
+                            continue;
+                        }
+                        $stay = [];
+                        foreach ($r[$field] as $value) {
+                            if (isset($t[$kind][$value])) {
+                                $move[$t[$kind][$value]][$rj][$field][] = $value;
+                            } else {
+                                $stay[] = $value;
+                            }
+                        }
+                        if (!empty($stay)) {
+                            $route['rules'][$k]['createruleset'][$ri]['rules'][$rj][$field] = $stay;
+                        } else {
+                            unset($route['rules'][$k]['createruleset'][$ri]['rules'][$rj][$field]);
+                        }
+                    }
+                    if (empty($route['rules'][$k]['createruleset'][$ri]['rules'][$rj])) {
+                        unset($route['rules'][$k]['createruleset'][$ri]['rules'][$rj]);
+                    }
+                }
+                if (!empty($route['rules'][$k]['createruleset'][$ri]['rules'])) {
+                    $route['rules'][$k]['createruleset'][$ri]['rules'] = array_values($route['rules'][$k]['createruleset'][$ri]['rules']);
+                }
+                foreach ($move as $tag => $rules) {
+                    $add[] = [
+                        'addruleset'    => true,
+                        'createruleset' => [[
+                            'name'     => $this->rulesetName($route, $base, (string) $tag, $add),
+                            'interval' => $set['interval'] ?? '60s',
+                            'rules'    => array_values($rules),
+                        ]],
+                        'outbound'      => $tag,
+                    ];
+                }
+            }
+        }
+        if (!empty($add)) {
+            $route['rules'] = array_values(array_merge($route['rules'] ?? [], $add));
+        }
+        return $route;
+    }
+
+    // уникальное имя rule-set'а под конкретный внешний узел
+    public function rulesetName(array $route, string $base, string $tag, array $add = []): string
+    {
+        $used = array_column($route['rule_set'] ?? [], 'tag');
+        foreach ($add as $v) {
+            foreach ($v['createruleset'] ?? [] as $s) {
+                $used[] = $s['name'] ?? '';
+            }
+        }
+        $name = $base . '-' . substr(md5($tag), 0, 6);
+        $i    = 1;
+        $tag2 = $name;
+        while (in_array($tag2, $used, true)) {
+            $tag2 = $name . '-' . (++$i);
+        }
+        return $tag2;
+    }
+
+    // clash: вырезаем элементы с выбранным узлом из rule-provider'ов и добавляем явные правила
+    public function splitClashTargets(array $c, array $t): array
+    {
+        $extra = [];
+        foreach (['process' => 'PROCESS-NAME', 'package' => 'PROCESS-NAME', 'ip' => 'IP-CIDR', 'domain' => 'DOMAIN-SUFFIX'] as $kind => $rule) {
+            foreach ($t[$kind] as $value => $tag) {
+                $value   = (string) $value;
+                $extra[] = [$rule, $kind == 'ip' && !str_contains($value, '/') ? "$value/32" : $value, $tag];
+            }
+        }
+        if (empty($extra)) {
+            return $c;
+        }
+        $c['rules'] = array_values($c['rules'] ?? []);
+        $pos = null;
+        foreach ($c['rules'] as $k => $v) {
+            if (empty($v['list']) || !is_array($v['list'])) {
+                continue;
+            }
+            $stay = [];
+            foreach ($v['list'] as $value) {
+                if (isset($t['ip'][$value]) || isset($t['domain'][$value]) || isset($t['process'][$value]) || isset($t['package'][$value])) {
+                    continue;
+                }
+                $stay[] = $value;
+            }
+            $c['rules'][$k]['list'] = $stay;
+            // вставляем перед первым не-reject правилом со списком, чтобы block остался первым
+            if ($pos === null && !in_array(strtoupper((string) ($v['action'] ?? '')), ['REJECT', 'REJECT-DROP'], true)) {
+                $pos = $k;
+            }
+        }
+        if ($pos === null) {
+            foreach ($c['rules'] as $k => $v) {
+                if (strtoupper((string) ($v['type'] ?? '')) === 'MATCH') {
+                    $pos = $k;
+                    break;
+                }
+            }
+        }
+        array_splice($c['rules'], $pos ?? count($c['rules']), 0, $extra);
+        return $c;
+    }
+
+    // в шаблонах могли остаться плейсхолдеры прошлых версий (~hop~/~ext~): вычищаем,
+    // чтобы конфиг остался валидным — позиционирование аутбаундов больше не используется
+    public function stripPlaceholders(array $c, string $mode): array
+    {
+        $json = json_encode($c);
+        if ($json === false || (!str_contains($json, '~hop~') && !str_contains($json, '~ext~'))) {
+            return $c;
+        }
         $key  = $mode == 'cl' ? 'proxies' : 'outbounds';
         $name = $mode == 'cl' ? 'name' : 'tag';
+        $tags = ['~hop~', '~ext~'];
         foreach ($c[$key] ?? [] as $k => $v) {
-            if (($v[$name] ?? '') === '~hop~') {
+            if (in_array($v[$name] ?? '', $tags, true)) {
                 unset($c[$key][$k]);
                 continue;
             }
-            if (($v['streamSettings']['sockopt']['dialerProxy'] ?? '') === '~hop~') {
+            if (in_array($v['streamSettings']['sockopt']['dialerProxy'] ?? '', $tags, true)) {
                 unset($c[$key][$k]['streamSettings']['sockopt']['dialerProxy']);
                 if (empty($c[$key][$k]['streamSettings']['sockopt'])) {
                     unset($c[$key][$k]['streamSettings']['sockopt']);
                 }
             }
-            if (($v['detour'] ?? '') === '~hop~') {
+            if (in_array($v['detour'] ?? '', $tags, true)) {
                 unset($c[$key][$k]['detour']);
             }
-            if (($v['dialer-proxy'] ?? '') === '~hop~') {
+            if (in_array($v['dialer-proxy'] ?? '', $tags, true)) {
                 unset($c[$key][$k]['dialer-proxy']);
             }
         }
@@ -8657,33 +11322,31 @@ DNS-over-HTTPS with IP:
         }
         foreach ($c['proxy-groups'] ?? [] as $k => $g) {
             if (!empty($g['proxies'])) {
-                $proxies                          = array_values(array_diff($g['proxies'], ['~hop~']));
+                $proxies                          = array_values(array_diff($g['proxies'], $tags));
                 $c['proxy-groups'][$k]['proxies'] = $proxies ?: ['DIRECT'];
             }
         }
-        foreach ($c['route']['rules'] ?? [] as $k => $r) {
-            if (($r['outbound'] ?? '') === '~hop~') {
-                unset($c['route']['rules'][$k]);
+        foreach (['route', 'routing'] as $section) {
+            foreach ($c[$section]['rules'] ?? [] as $k => $r) {
+                if (
+                    in_array($r['outbound'] ?? '', $tags, true)
+                    || in_array($r['outboundTag'] ?? '', $tags, true)
+                    || in_array($r['balancerTag'] ?? '', $tags, true)
+                ) {
+                    unset($c[$section]['rules'][$k]);
+                }
             }
-        }
-        if (!empty($c['route']['rules'])) {
-            $c['route']['rules'] = array_values($c['route']['rules']);
-        }
-        foreach ($c['routing']['rules'] ?? [] as $k => $r) {
-            if (($r['outboundTag'] ?? '') === '~hop~' || ($r['balancerTag'] ?? '') === '~hop~') {
-                unset($c['routing']['rules'][$k]);
+            if (!empty($c[$section]['rules'])) {
+                $c[$section]['rules'] = array_values($c[$section]['rules']);
             }
-        }
-        if (!empty($c['routing']['rules'])) {
-            $c['routing']['rules'] = array_values($c['routing']['rules']);
         }
         foreach ($c['routing']['balancers'] ?? [] as $k => $b) {
             if (!empty($b['selector'])) {
-                $selector                        = array_values(array_diff($b['selector'], ['~hop~']));
+                $selector                                  = array_values(array_diff($b['selector'], $tags));
                 $c['routing']['balancers'][$k]['selector'] = $selector ?: ['direct'];
             }
         }
-        return json_decode(str_replace('~hop~', $mode == 'cl' ? 'DIRECT' : 'direct', json_encode($c)), true);
+        return json_decode(str_replace($tags, $mode == 'cl' ? 'DIRECT' : 'direct', json_encode($c)), true);
     }
 
     public function subscription($return = false)
@@ -9045,7 +11708,32 @@ DNS-over-HTTPS with IP:
                 }
                 break;
         }
-        $c = $this->applyHop($c, $index ?? null, $pac, $type, $_GET['t']);
+        // профиль внешнего аутбаунда (?e=N, с 1): основной outbound подменяется выбранным узлом —
+        // так можно переключаться между узлами и в xray-клиентах, где селектора нет
+        $profiles = $this->extProfiles($pac);
+        $e        = (int) ($_GET['e'] ?? 0);
+        if ($e > 0 && !empty($profiles[$e - 1]) && $index !== null) {
+            $key  = $_GET['t'] == 'cl' ? 'proxies' : 'outbounds';
+            $name = $_GET['t'] == 'cl' ? 'name' : 'tag';
+            $node = $this->parseNode($profiles[$e - 1]);
+            if (!empty($node) && !empty($built = $this->hopOutbound($node, $type, (string) ($c[$key][$index][$name] ?? $outbound)))) {
+                if ($_GET['t'] == 'si' && ($node['proto'] ?? 'vless') !== 'vless') {
+                    // в новых sing-box wireguard — endpoint: убираем vless из outbounds,
+                    // тег переиспользуем в endpoints (правила на него по-прежнему ссылаются)
+                    $c['endpoints'][] = $built;
+                    unset($c[$key][$index]);
+                    $c[$key] = array_values($c[$key]);
+                    $index   = null; // основной outbound больше не нужен — и диалер к нему не вешаем
+                } else {
+                    $c[$key][$index] = $built;
+                }
+            }
+            // в профиле свои внешние аутбаунды не нужны
+            $pac['externaloutbounds'] = [];
+        }
+        $c = $this->applyOutbounds($c, $index ?? null, $pac, $type, $_GET['t']);
+        // элементы списков, которым назначен внешний узел (маршруты по спискам)
+        $targets = $this->listTargets($pac);
         $c = json_decode($this->replaceTags(json_encode($c), [
             '"~pac~"'        => json_encode(array_keys(array_filter($pac['includelist'] ?: []))),
             '"~block~"'      => json_encode(array_keys(array_filter($pac['blocklist'] ?: []))),
@@ -9067,8 +11755,39 @@ DNS-over-HTTPS with IP:
             '~outbound~'     => $outbound,
         ]), true);
 
+        // hosts из настроек: дописываем в клиентский конфиг
+        $hosts = array_filter((array) ($pac['hosts'] ?? []), fn($ip) => $ip !== '');
+        if (!empty($hosts)) {
+            switch ($_GET['t']) {
+                case 's':
+                    // xray: свои hosts в dns (servers по умолчанию localhost, поведение резолва не меняется)
+                    $c['dns']['hosts'] = array_merge((array) ($c['dns']['hosts'] ?? []), $hosts);
+                    break;
+                case 'si':
+                    // sing-box: hosts-сервер + правило, иначе он не выберется.
+                    // без dns-секции в шаблоне не добавляем, чтобы не сломать резолв
+                    if (!empty($c['dns']['servers'])) {
+                        $c['dns']['servers'][] = [
+                            'type'       => 'hosts',
+                            'tag'        => 'hosts',
+                            'predefined' => $hosts,
+                        ];
+                        $c['dns']['rules'] = array_merge([[
+                            'domain' => array_keys($hosts),
+                            'action' => 'route',
+                            'server' => 'hosts',
+                        ]], (array) ($c['dns']['rules'] ?? []));
+                    }
+                    break;
+                case 'cl':
+                    $c['hosts'] = array_merge((array) ($c['hosts'] ?? []), $hosts);
+                    break;
+            }
+        }
+
         switch ($_GET['t']) {
             case 's':
+                $c = $this->splitXrayTargets($c, $targets);
                 if (!empty($c['routing']['rules'])) {
                     $ips = $domains = [];
                     foreach ($c['routing']['rules'] as $k => $v) {
@@ -9082,7 +11801,7 @@ DNS-over-HTTPS with IP:
                             }
                         }
                         if (array_key_exists('ip', $v) && !empty($v['ip'])) {
-                            foreach ($v['domain'] as $j) {
+                            foreach ($v['ip'] as $j) {
                                 if (!preg_match('~^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$~', $j)) {
                                     $domains[$v['outboundTag']][] = $j;
                                 } else {
@@ -9114,6 +11833,7 @@ DNS-over-HTTPS with IP:
                 }
                 break;
             case 'si':
+                $c['route'] = $this->splitSingTargets($c['route'], $targets);
                 $c['route'] = $this->addRuleSet($c['route']);
                 $c['route'] = $this->createRuleSet($c['route'], $uid, $domain);
                 if (!empty($c['route']['rules'])) {
@@ -9129,6 +11849,7 @@ DNS-over-HTTPS with IP:
                 }
                 break;
             case 'cl':
+                $c = $this->splitClashTargets($c, $targets);
                 $c = $this->addClashRuleSet($c);
                 if (!empty($c['rules'])) {
                     $c = $this->clashRules($c, $uid, $domain);
@@ -9138,6 +11859,9 @@ DNS-over-HTTPS with IP:
                 }
                 break;
         }
+        // sing-box: правила переключаем на селектор только после сборки rule-set'ов
+        $c = $this->extRoutes($c);
+
         if (!empty($return)) {
             if ($_GET['t'] == 'cl') {
                 return yaml_emit($c);
@@ -10041,6 +12765,7 @@ DNS-over-HTTPS with IP:
         $ports = [
             'ad'    => '853:853',
             'dnstt' => '53:53/udp',
+            'turn'  => '56000:56000/udp',
         ];
         $f = '/docker/compose';
         $content = file_exists($f) ? file_get_contents($f) : '';
@@ -11209,6 +13934,46 @@ DNS-over-HTTPS with IP:
     public function dockerExecOut($cmd, $service = 'wg', $wait = true, $log = '/dev/null')
     {
         return $this->dockerExec($cmd, $service, $wait, $log)['out'];
+    }
+
+    // тихая проверка состояния сервиса: в отличие от dockerExec не пишет в /logs/exec_error,
+    // когда контейнер остановлен (нужна для статусов в меню)
+    public function serviceRunning($service, $force = false)
+    {
+        if (!$force && !empty($this->containers[$service][1]) && $this->containers[$service][1] >= time()) {
+            return true;
+        }
+        if ($force) {
+            // сбрасываем кеш контейнера: статус должен отражать текущее состояние, а не минутной давности
+            unset($this->containers[$service]);
+        }
+        $sock = '/var/run/docker.sock';
+        if (!file_exists($sock)) {
+            return false;
+        }
+        $http = function ($url) use ($sock) {
+            $ch = curl_init();
+            curl_setopt_array($ch, [
+                CURLOPT_URL              => "http://localhost{$url}",
+                CURLOPT_RETURNTRANSFER   => true,
+                CURLOPT_UNIX_SOCKET_PATH => $sock,
+                CURLOPT_CONNECTTIMEOUT   => 5,
+                CURLOPT_TIMEOUT          => 10,
+            ]);
+            $res  = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($res === false || $code >= 400) {
+                throw new Exception("docker api {$code}");
+            }
+            return (string) $res;
+        };
+        try {
+            $this->getContainerId($service, $http);
+            return true;
+        } catch (Throwable $e) {
+            return false;
+        }
     }
 
     public function getContainerId($service, callable $http)

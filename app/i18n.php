@@ -417,6 +417,242 @@ $i = [
         'en' => 'invalid vless link (uuid@host:port needed, security=tls or reality, for reality - pbk and sni)',
         'ru' => 'некорректная vless-ссылка (нужны uuid@host:port, security=tls или reality, для reality - pbk и sni)',
     ],
+    'external outbounds'  => [
+        'en' => 'external outbounds',
+        'ru' => 'внешние аутбаунды',
+    ],
+    'enter external outbound'  => [
+        'en' => "send link: vless://… / wireguard://… / awg://…\nor paste a full WireGuard/AmneziaWG config (.conf) or AmneziaVPN JSON\n(list separated by commas)",
+        'ru' => "пришлите ссылку: vless://… / wireguard://… / awg://…\nлибо вставьте полный конфиг WireGuard/AmneziaWG (.conf) или JSON из AmneziaVPN\n(список через запятую)",
+    ],
+    'enter outbound link'  => [
+        'en' => "send transit link: vless://uuid@host:port?... / wireguard://key@host:port?publickey=...&address=... (awg:// for amnezia)\nor paste a full WireGuard/AmneziaWG config (.conf) — the bot will convert it\n(0 - disable)",
+        'ru' => "пришлите ссылку транзита: vless://uuid@host:port?... / wireguard://ключ@host:port?publickey=...&address=... (awg:// для amnezia)\nлибо вставьте полный конфиг WireGuard/AmneziaWG (.conf) — бот сам сконвертирует\n(0 - отключить)",
+    ],
+    'invalid outbound link'  => [
+        'en' => 'invalid link: need vless://uuid@host:port, wireguard://key@host:port?publickey=...&address=... or a full .conf/JSON config',
+        'ru' => 'некорректная ссылка: нужна vless://uuid@host:port, wireguard://ключ@host:port?publickey=...&address=... либо полный конфиг .conf/JSON',
+    ],
+    'add to groups'  => [
+        'en' => 'add to groups',
+        'ru' => 'добавлять в группы',
+    ],
+    'via'  => [
+        'en' => 'via',
+        'ru' => 'через',
+    ],
+    'hosts'  => [
+        'en' => 'hosts',
+        'ru' => 'hosts',
+    ],
+    'container down'  => [
+        'en' => 'container is down',
+        'ru' => 'контейнер остановлен',
+    ],
+    'enter hosts'  => [
+        'en' => "send hosts as \"domain ip\" pairs (one per line or comma separated):\nexample.com 1.2.3.4, example.org 5.6.7.8",
+        'ru' => "пришлите hosts парами \"домен ip\" (по одной в строке или через запятую):\nexample.com 1.2.3.4, example.org 5.6.7.8",
+    ],
+    'invalid hosts'  => [
+        'en' => 'invalid hosts: need "domain ip" pairs, ip must be IPv4/IPv6',
+        'ru' => 'некорректные hosts: нужны пары "домен ip", ip должен быть IPv4/IPv6',
+    ],
+    'warp generator'  => [
+        'en' => 'warp generator',
+        'ru' => 'генератор warp',
+    ],
+    'warp generator note'  => [
+        'en' => "one-time WARP account, independent from the server WARP (server config is not touched).\nconf has amnezia signature-packet (I1); WG headers stay standard so Cloudflare accepts the handshake.",
+        'ru' => "разовый WARP-аккаунт, не связан с серверным WARP (серверный конфиг не трогается).\nв conf добавлен amnezia signature-пакет (I1); заголовки WG стандартные, иначе Cloudflare не примет хендшейк.",
+    ],
+    'warp generator limit'  => [
+        'en' => 'warp generator: hourly limit reached (10/h), try later',
+        'ru' => 'генератор warp: лимит 10 в час, попробуйте позже',
+    ],
+    'warp generator error'  => [
+        'en' => 'warp generator: Cloudflare registration failed, try later',
+        'ru' => 'генератор warp: регистрация в Cloudflare не удалась, попробуйте позже',
+    ],
+    'one more'  => [
+        'en' => 'one more',
+        'ru' => 'ещё',
+    ],
+    'statistics'  => [
+        'en' => 'statistics',
+        'ru' => 'статистика',
+    ],
+    'ready'  => [
+        'en' => 'ready',
+        'ru' => 'готовность',
+    ],
+    'connections'  => [
+        'en' => 'connections',
+        'ru' => 'соединения',
+    ],
+    'active users'  => [
+        'en' => 'active users',
+        'ru' => 'активных пользователей',
+    ],
+    'refresh'  => [
+        'en' => 'refresh',
+        'ru' => 'обновить',
+    ],
+    'telemt api hint'  => [
+        'en' => 'telemt API is unreachable: check that the tg container is running and config.toml has [server.api] (port 9091, docker subnet in whitelist).',
+        'ru' => 'API telemt недоступен: проверьте, что контейнер tg запущен, а в config.toml есть [server.api] (порт 9091, docker-подсеть в whitelist).',
+    ],
+    'checks'  => [
+        'en' => 'checks',
+        'ru' => 'проверки',
+    ],
+    'checks note'  => [
+        'en' => "probes run from this VPS itself (not through a VPN client): green = reachable, orange = answered but rejected/geo-limited, red = no connection.\nloc= is the country Cloudflare sees; RU/US/etc geo-rules explain 403 on gemini/openai/netflix, 'slow ttfb' on yt cdn means the video CDN is throttled.",
+        'ru' => "пробы идут с самого VPS (не через VPN-клиента): зелёный = доступен, оранжевый = ответил, но отказ/гео-ограничение, красный = нет соединения.\nloc= — страна, которую видит Cloudflare; гео-правила (RU/US/…) объясняют 403 у gemini/openai/netflix, а 'slow ttfb' у yt cdn — замедление CDN видео.",
+    ],
+    'add device'  => [
+        'en' => 'add device',
+        'ru' => 'добавить устройство',
+    ],
+    'set link'  => [
+        'en' => 'set VK link',
+        'ru' => 'задать ссылку VK',
+    ],
+    'turn'  => [
+        'en' => 'turn (VK)',
+        'ru' => 'turn (VK)',
+    ],
+    'turn note'  => [
+        'en' => "bridge: client -> VK TURN -> this VPS (udp port) -> wg/xray. One VK call link per device; if the tunnel dies, refresh the link.",
+        'ru' => "мост: клиент -> VK TURN -> этот VPS (udp-порт) -> wg/xray. На каждое устройство своя ссылка-звонок; если туннель отвалился — обновите ссылку.",
+    ],
+    'turn no devices'  => [
+        'en' => 'no devices yet: add one and paste its VK call link',
+        'ru' => 'устройств пока нет: добавьте и вставьте ссылку на звонок VK',
+    ],
+    'turn no link'  => [
+        'en' => 'no link',
+        'ru' => 'нет ссылки',
+    ],
+    'turn device'  => [
+        'en' => 'device',
+        'ru' => 'устройство',
+    ],
+    'turn device name'  => [
+        'en' => 'enter device name (e.g. iPhone)',
+        'ru' => 'введите имя устройства (например iPhone)',
+    ],
+    'turn link prompt'  => [
+        'en' => "paste the VK call link (https://vk.com/call/join/...) or just its token",
+        'ru' => "вставьте ссылку на звонок VK (https://vk.com/call/join/...) или только её токен",
+    ],
+    'turn device note'  => [
+        'en' => "in the client app: server = <ip:udp port>, vk link = the link above, then import the .conf below.\nA fresh link is needed for every device — do not share one link between devices.",
+        'ru' => "в приложении: server = <ip:udp-порт>, vk link = ссылка выше, затем импортируйте .conf ниже.\nДля каждого устройства нужна своя ссылка — не используйте одну на нескольких устройствах.",
+    ],
+    'turn config note'  => [
+        'en' => "config for the TURN client: Endpoint already points to 127.0.0.1:9000 (the app's local port), MTU lowered to 1280.\nPaste it into FreeTurn / vk-turn-proxy-ios / focsq, or scan the QR.",
+        'ru' => "конфиг для TURN-клиента: Endpoint уже указывает на 127.0.0.1:9000 (локальный порт приложения), MTU снижен до 1280.\nВставьте его в FreeTurn / vk-turn-proxy-ios / focsq или отсканируйте QR.",
+    ],
+    'turn no wg clients'  => [
+        'en' => 'no wireguard clients yet: create one in the WG menu first',
+        'ru' => 'нет клиентов wireguard: сначала создайте клиента в меню WG',
+    ],
+    'turn mode'  => [
+        'en' => 'mode',
+        'ru' => 'режим',
+    ],
+    'turn vless warn'  => [
+        'en' => 'vless mode needs a plain VLESS inbound in xray on 443 — REALITY will not work here; otherwise switch back to wg (the .conf below is wireguard-based anyway).',
+        'ru' => 'режим vless требует отдельного plain-VLESS inbound в xray на 443 — REALITY здесь не подойдёт; иначе вернитесь в режим wg (конфиг ниже всё равно wireguard-овый).',
+    ],
+    'turn help'  => [
+        'en' => 'how to connect',
+        'ru' => 'как подключиться',
+    ],
+    'turn help text'  => [
+        'en' => "<b>1.</b> create a VK call (VK app/web -> Calls -> create), copy the join link;\n<b>2.</b> in this menu add a device and paste that link;\n<b>3.</b> install the client app: FreeTurn (Android), vk-turn-proxy-ios (iOS), focsq (Win/Linux);\n<b>4.</b> in the app set server = <ip:56000> and vk link = the link from step 2;\n<b>5.</b> import the .conf from 'download config' (or scan QR) — it already points to 127.0.0.1:9000;\n<b>6.</b> set DNS 8.8.8.8 in the app, disable Android Private DNS, connect.\n\nIf it stops working: the call link expired — create a new call and paste the new link.",
+        'ru' => "<b>1.</b> создайте звонок в VK (VK -> Звонки -> создать), скопируйте ссылку;\n<b>2.</b> в этом меню добавьте устройство и вставьте ссылку;\n<b>3.</b> поставьте клиент: FreeTurn (Android), vk-turn-proxy-ios (iOS), focsq (Win/Linux);\n<b>4.</b> в приложении укажите server = <ip:56000> и vk link = ссылку из шага 2;\n<b>5.</b> импортируйте .conf из «скачать настройки» (или отсканируйте QR) — там уже 127.0.0.1:9000;\n<b>6.</b> в приложении поставьте DNS 8.8.8.8, отключите Android Private DNS, подключитесь.\n\nЕсли перестало работать: ссылка на звонок истекла — создайте новый звонок и вставьте новую ссылку.",
+    ],
+    'call'  => [
+        'en' => 'call (WebRTC)',
+        'ru' => 'call (WebRTC)',
+    ],
+    'call note'  => [
+        'en' => "creator creates a call inside the container, the joiner joins by link. One creator = one device, no keys needed.",
+        'ru' => "creator создаёт звонок в контейнере, joiner подключается по ссылке. Один creator = одно устройство, ключи не нужны.",
+    ],
+    'call no devices'  => [
+        'en' => 'no devices yet: add one — each gets its own creator and join link',
+        'ru' => 'устройств пока нет: добавьте — каждому свой creator и своя join-ссылка',
+    ],
+    'call no cookies'  => [
+        'en' => 'not uploaded (VK/Telemost/WB need account cookies)',
+        'ru' => 'не загружены (для VK/Телемост/WB нужны cookies аккаунта)',
+    ],
+    'call cookies'  => [
+        'en' => 'cookies',
+        'ru' => 'cookies',
+    ],
+    'call cookies prompt'  => [
+        'en' => "send cookies as a reply: cookies.json, cookies.zip (exported from desktop Creator) or a direct url.\nFor VK/Telemost/WB a logged-in account is required on the creator side.",
+        'ru' => "отправьте cookies ответом: cookies.json, cookies.zip (экспорт из десктопного Creator) или прямую ссылку.\nДля VK/Телемост/WB на стороне creator нужен залогиненный аккаунт.",
+    ],
+    'call datacenter warn'  => [
+        'en' => '⚠ creator runs from the datacenter IP: the platform may ban the account — use a spare one.',
+        'ru' => '⚠ creator работает с IP датацентра: платформа может забанить аккаунт — используйте отдельный/одноразовый.',
+    ],
+    'call device note'  => [
+        'en' => "paste this join link into the joiner app (Android/iOS/desktop) or scan the QR.\nThe link appears after the creator connects (may take ~10 s); if it is empty, check 'restart' and the logs.",
+        'ru' => "вставьте эту join-ссылку в приложение joiner (Android/iOS/desktop) или отсканируйте QR.\nСсылка появляется после подключения creator (до ~10 с); если пусто — нажмите «перезагрузка» и смотрите лог.",
+    ],
+    'call link pending'  => [
+        'en' => 'waiting for the link',
+        'ru' => 'ждём ссылку',
+    ],
+    'call link fixed'  => [
+        'en' => 'fixed call link: creator joins this existing call instead of creating a new one',
+        'ru' => 'фиксированная ссылка: creator подключается к существующему звонку, а не создаёт новый',
+    ],
+    'call link prompt'  => [
+        'en' => "optional: paste an existing call link (empty message — create a new call every restart)",
+        'ru' => "необязательно: вставьте ссылку на существующий звонок (пустое сообщение — создавать новый при каждом рестарте)",
+    ],
+    'call new link'  => [
+        'en' => 'new link (restart)',
+        'ru' => 'новая ссылка (рестарт)',
+    ],
+    'call platform'  => [
+        'en' => 'platform',
+        'ru' => 'платформа',
+    ],
+    'call external'  => [
+        'en' => 'external creator',
+        'ru' => 'внешний creator',
+    ],
+    'call external short'  => [
+        'en' => 'external — creator runs on your PC, links are pasted here',
+        'ru' => 'внешний — creator на вашем ПК, ссылки вставляются сюда',
+    ],
+    'call external note'  => [
+        'en' => "external mode: create the call on your PC (desktop Creator or the service site), then paste its join link into the device — the container starts nothing, so there is no datacenter-IP ban risk.",
+        'ru' => "внешний режим: создайте звонок на своём ПК (десктопный Creator или сайт сервиса), затем вставьте его join-ссылку в устройство — контейнер ничего не запускает, риска бана за IP датацентра нет.",
+    ],
+    'call device note external'  => [
+        'en' => "paste the join link created on your PC: the joiner app uses exactly this link (the QR below works too).",
+        'ru' => "вставьте join-ссылку, созданную на вашем ПК: приложение-joiner использует именно её (QR ниже тоже подходит).",
+    ],
+    'call help external'  => [
+        'en' => "<b>1.</b> on your PC: run the desktop Creator, log in to the platform, press 'Create new' — you get a join link;\n<b>2.</b> here: add a device and paste that link (or just its id);\n<b>3.</b> install the joiner app (Android/iOS/desktop) and paste the same link (or scan QR);\n<b>4.</b> in the app choose mode DC or Video (+Reliable/KCP), set DNS 8.8.8.8, disable Android Private DNS, connect.\n\nOne creator serves one device: for a second device create a second call. Traffic exits through your PC's internet, not through this VPS.",
+        'ru' => "<b>1.</b> на ПК: запустите десктопный Creator, залогиньтесь в платформе, нажмите «Create new» — получите join-ссылку;\n<b>2.</b> здесь: добавьте устройство и вставьте эту ссылку (или только её id);\n<b>3.</b> поставьте приложение-joiner (Android/iOS/десктоп) и вставьте ту же ссылку (или отсканируйте QR);\n<b>4.</b> в приложении выберите режим DC или Video (+Reliable/KCP), поставьте DNS 8.8.8.8, отключите Android Private DNS, подключитесь.\n\nОдин creator обслуживает одно устройство: для второго устройства создайте второй звонок. Трафик выходит через интернет вашего ПК, а не через этот VPS.",
+    ],
+    'call help'  => [
+        'en' => 'how to connect',
+        'ru' => 'как подключиться',
+    ],
+    'call help text'  => [
+        'en' => "<b>1.</b> get account cookies: run the desktop Creator once, log in to the platform, press 'Export Cookies' (or upload <code>cookies.json</code>);\n<b>2.</b> here: choose platform, press 'cookies' and send the file as a reply;\n<b>3.</b> add a device — the container starts one creator and writes its join link;\n<b>4.</b> install the joiner app (Android/iOS/desktop) and paste the join link (or scan QR);\n<b>5.</b> in the app choose mode DC or Video (+Reliable/KCP), set DNS 8.8.8.8, disable Android Private DNS, connect.\n\nOne creator serves exactly one device. Traffic exits through this VPS, so the platform sees a datacenter IP.",
+        'ru' => "<b>1.</b> получите cookies аккаунта: запустите десктопный Creator один раз, залогиньтесь в платформе, нажмите «Export Cookies» (или загрузите <code>cookies.json</code>);\n<b>2.</b> здесь: выберите платформу, нажмите «cookies» и отправьте файл ответом;\n<b>3.</b> добавьте устройство — контейнер поднимет creator и запишет его join-ссылку;\n<b>4.</b> поставьте приложение-joiner (Android/iOS/десктоп) и вставьте ссылку (или отсканируйте QR);\n<b>5.</b> в приложении выберите режим DC или Video (+Reliable/KCP), поставьте DNS 8.8.8.8, отключите Android Private DNS, подключитесь.\n\nОдин creator обслуживает ровно одно устройство. Трафик выходит через этот VPS, поэтому платформа видит IP датацентра.",
+    ],
 ];
 
 if (file_exists(__DIR__ . '/i18n.override.php')) {

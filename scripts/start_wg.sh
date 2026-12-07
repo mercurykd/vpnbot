@@ -51,14 +51,27 @@ else
     fi
 fi
 
-ip tuntap add mode tun dev $INTERFACE_VPN || true
-ip addr add 10.255.0.1/24 dev $INTERFACE_VPN || true
-ip link set up dev $INTERFACE_VPN
-ip rule add from $ADDRESS table $TABLE_ID || true
-ip route add default dev $INTERFACE_VPN table $TABLE_ID || true
-iptables -A FORWARD -i $INTERFACE_VPN -j ACCEPT
-iptables -A FORWARD -o $INTERFACE_VPN -j ACCEPT
-iptables -t nat -I POSTROUTING 1 -s $ADDRESS -j RETURN
-tun2socks -device $INTERFACE_VPN -proxy socks5://xr:10808 &
+# выход клиентов wg/awg: по умолчанию напрямую (NAT), без прослойки в контейнере xr.
+# через xr гоняли ради правил warp серверного xray, но на практике это резало скорость.
+# вернуть прежнюю схему: "wg_via_xr": 1 в pac.json
+if [ "$(jq -r '.wg_via_xr // 0' /pac.json 2>/dev/null)" = "1" ]
+then
+    ip tuntap add mode tun dev $INTERFACE_VPN || true
+    ip addr add 10.255.0.1/24 dev $INTERFACE_VPN || true
+    ip link set up dev $INTERFACE_VPN
+    ip rule add from $ADDRESS table $TABLE_ID || true
+    ip route add default dev $INTERFACE_VPN table $TABLE_ID || true
+    iptables -A FORWARD -i $INTERFACE_VPN -j ACCEPT
+    iptables -A FORWARD -o $INTERFACE_VPN -j ACCEPT
+    iptables -t nat -I POSTROUTING 1 -s $ADDRESS -j RETURN
+    tun2socks -device $INTERFACE_VPN -proxy socks5://xr:10808 &
+else
+    # прямой выход: включаем форвардинг и NATим подсеть клиентов в апстрим-интерфейс
+    sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
+    iptables -A FORWARD -i wg0 -j ACCEPT
+    iptables -A FORWARD -o wg0 -j ACCEPT
+    iptables -t nat -A POSTROUTING -s $ADDRESS -o $INTERFACE -j MASQUERADE
+fi
 
 tail -f /dev/null
+

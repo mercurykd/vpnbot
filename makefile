@@ -68,6 +68,12 @@ c:
 	git reset
 webhook:
 	docker compose exec php php checkwebhook.php
+checks: # доступность сервисов с VPS (youtube/gemini/openai/…)
+	docker compose exec -T php php checks.php
+turn: # консоль vk-turn-proxy (мост через TURN VK)
+	docker compose exec turn /bin/sh
+call: # консоль whitelist-bypass (creator'ы на VPS)
+	docker compose exec call /bin/sh
 reset:
 	make d
 	git reset --hard

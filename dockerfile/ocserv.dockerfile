@@ -1,31 +1,53 @@
 ARG image
 FROM $image
-RUN apk add --update \
+# ocserv: с 1.5+ сборка через meson/ninja (autotools больше нет)
+ARG OCSERV_VERSION=1.6.1
+RUN apk add --no-cache \
     iptables \
+    gnutls \
+    nettle \
+    libev \
+    linux-pam \
+    lz4-libs \
+    libseccomp \
+    libnl3 \
+    readline \
+    protobuf-c \
+    talloc \
+    && apk add --no-cache --virtual .build-deps \
+    meson \
+    ninja \
+    pkgconf \
     gnutls-dev \
+    nettle-dev \
     libev-dev \
     linux-pam-dev \
     lz4-dev \
     libseccomp-dev \
-    && apk add --no-cache --virtual .build-deps \
-    xz \
-    linux-headers \
     libnl3-dev \
-    g++ \
-    gpgme \
-    curl \
-    make \
     readline-dev \
-    tar \
-    autoconf \
-    automake \
-    gperf \
+    protobuf-c-dev \
     protobuf-c-compiler \
+    talloc-dev \
+    gperf \
+    gcc \
+    g++ \
+    musl-dev \
+    linux-headers \
     git \
-    && git clone --depth 1 --branch 1.3.0 https://gitlab.com/openconnect/ocserv.git \
+    tar \
+    && git clone --depth 1 --branch ${OCSERV_VERSION} --recurse-submodules --shallow-submodules https://gitlab.com/openconnect/ocserv.git \
     && cd /ocserv \
-    && autoreconf -fvi \
-    && ./configure \
-    && make \
-    && make install \
+    && meson setup build \
+        --prefix=/usr \
+        --buildtype=release \
+        -Dtests=false \
+        -Dfirewall-script=iptables \
+        -Dassume-glibc=false \
+    && ninja -C build \
+    && ninja -C build install \
+    && cd / \
+    && rm -rf /ocserv \
+    && (strip /usr/sbin/ocserv /usr/bin/occtl /usr/bin/ocpasswd || true) \
+    && ocserv --version \
     && apk del .build-deps

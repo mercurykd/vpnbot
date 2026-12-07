@@ -7,16 +7,13 @@
         {
             "type": "tun",
             "tag": "tun-in",
-            "domain_strategy": "prefer_ipv4",
             "interface_name": "sing-tun",
             "address": [
-                "172.19.0.1\/30"
+                "172.19.0.1/30"
             ],
             "mtu": 1400,
             "auto_route": true,
             "strict_route": true,
-            "endpoint_independent_nat": false,
-            "stack": "mixed",
             "platform": {
                 "http_proxy": {
                     "enabled": false,
@@ -35,54 +32,46 @@
     "dns": {
         "servers": [
             {
-                "tag": "dns_direct",
-                "address": "~dns~",
-                "address_resolver": "dns-remote",
-                "strategy": "prefer_ipv4",
+                "type": "https",
+                "tag": "dns-direct",
+                "server": "~domain~",
+                "path": "~dnspath~",
+                "domain_resolver": "dns-remote",
                 "detour": "direct"
             },
             {
+                "type": "tls",
                 "tag": "dns-remote",
-                "address": "tcp:\/\/8.8.8.8",
-                "address_strategy": "prefer_ipv4",
-                "strategy": "prefer_ipv4",
+                "server": "8.8.8.8",
                 "detour": "direct"
             }
         ],
-        "rules": [
-            {
-                "outbound": "any",
-                "server": "dns-direct",
-                "disable_cache": false
-            }
-        ],
-        "strategy": "ipv4_only",
-        "independent_cache": true
+        "final": "dns-direct",
+        "strategy": "ipv4_only"
     },
     "outbounds": [
         {
-            "flow": "xtls-rprx-vision",
-            "packet_encoding": "",
+            "type": "vless",
+            "tag": "~outbound~",
             "server": "~domain~",
             "server_port": 443,
+            "uuid": "~uid~",
+            "flow": "xtls-rprx-vision",
+            "packet_encoding": "",
             "tls": {
                 "enabled": true,
                 "insecure": false,
-                "reality": {
-                    "enabled": true,
-                    "public_key": "~public_key~",
-                    "short_id": "~short_id~"
-                },
                 "server_name": "~server_name~",
                 "utls": {
                     "enabled": true,
                     "fingerprint": "chrome"
+                },
+                "reality": {
+                    "enabled": true,
+                    "public_key": "~public_key~",
+                    "short_id": "~short_id~"
                 }
-            },
-            "uuid": "~uid~",
-            "type": "vless",
-            "domain_strategy": "ipv4_only",
-            "tag": "~outbound~"
+            }
         },
         {
             "type": "direct",
@@ -92,6 +81,7 @@
     "route": {
         "auto_detect_interface": true,
         "override_android_vpn": true,
+        "default_domain_resolver": "dns-remote",
         "rules": [
             {
                 "action": "sniff"
