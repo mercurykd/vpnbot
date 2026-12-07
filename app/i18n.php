@@ -522,16 +522,52 @@ $i = [
         'ru' => 'turn (VK)',
     ],
     'turn note'  => [
-        'en' => "bridge: client -> VK TURN -> this VPS (udp port) -> wg/xray. One VK call link per device; if the tunnel dies, refresh the link.",
-        'ru' => "мост: клиент -> VK TURN -> этот VPS (udp-порт) -> wg/xray. На каждое устройство своя ссылка-звонок; если туннель отвалился — обновите ссылку.",
+        'en' => "bridge: client -> VK TURN -> this VPS (udp port) -> wg/xray. One shared VK call link for the whole server; a device may keep its own link (it overrides the shared one).",
+        'ru' => "мост: клиент -> VK TURN -> этот VPS (udp-порт) -> wg/xray. Одна общая ссылка-звонок на весь сервер; у устройства может быть своя (она перебивает общую).",
     ],
     'turn no devices'  => [
-        'en' => 'no devices yet: add one and paste its VK call link',
-        'ru' => 'устройств пока нет: добавьте и вставьте ссылку на звонок VK',
+        'en' => 'no devices yet: add one — it will pick up the shared link',
+        'ru' => 'устройств пока нет: добавьте — устройство подхватит общую ссылку',
     ],
     'turn no link'  => [
         'en' => 'no link',
         'ru' => 'нет ссылки',
+    ],
+    'turn shared link'  => [
+        'en' => 'shared link',
+        'ru' => 'общая ссылка',
+    ],
+    'turn link none'  => [
+        'en' => 'not set',
+        'ru' => 'не задана',
+    ],
+    'turn link set'  => [
+        'en' => 'set shared link',
+        'ru' => 'задать общую ссылку',
+    ],
+    'turn link change'  => [
+        'en' => 'replace shared link',
+        'ru' => 'заменить общую ссылку',
+    ],
+    'turn link del'  => [
+        'en' => 'clear shared link',
+        'ru' => 'сбросить общую ссылку',
+    ],
+    'turn shared link prompt'  => [
+        'en' => "paste one VK call link (https://vk.com/call/join/...) or just its token — every device without its own link will use it",
+        'ru' => "вставьте одну ссылку на звонок VK (https://vk.com/call/join/...) или только её токен — её будут использовать все устройства без своей ссылки",
+    ],
+    'turn link shared tag'  => [
+        'en' => '(shared)',
+        'ru' => '(общая)',
+    ],
+    'turn link own tag'  => [
+        'en' => '(own)',
+        'ru' => '(своя)',
+    ],
+    'turn link del own'  => [
+        'en' => 'clear own link',
+        'ru' => 'сбросить свою ссылку',
     ],
     'turn device'  => [
         'en' => 'device',
@@ -542,12 +578,12 @@ $i = [
         'ru' => 'введите имя устройства (например iPhone)',
     ],
     'turn link prompt'  => [
-        'en' => "paste the VK call link (https://vk.com/call/join/...) or just its token",
-        'ru' => "вставьте ссылку на звонок VK (https://vk.com/call/join/...) или только её токен",
+        'en' => "paste a personal VK call link for this device (https://vk.com/call/join/...) or just its token — it overrides the shared link",
+        'ru' => "вставьте свою ссылку на звонок VK для этого устройства (https://vk.com/call/join/...) или только её токен — она перебьёт общую",
     ],
     'turn device note'  => [
-        'en' => "in the client app: server = <ip:udp port>, vk link = the link above, then import the .conf below.\nA fresh link is needed for every device — do not share one link between devices.",
-        'ru' => "в приложении: server = <ip:udp-порт>, vk link = ссылка выше, затем импортируйте .conf ниже.\nДля каждого устройства нужна своя ссылка — не используйте одну на нескольких устройствах.",
+        'en' => "in the client app: server = <ip:udp port>, vk link = the link above, then import the .conf below (or scan the QR).\nThe shared link fits every device, so you do not have to paste anything on each one.",
+        'ru' => "в приложении: server = <ip:udp-порт>, vk link = ссылка выше, затем импортируйте .conf ниже (или отсканируйте QR).\nОбщая ссылка подходит всем устройствам — вставлять её на каждом не нужно.",
     ],
     'turn config note'  => [
         'en' => "config for the TURN client: Endpoint already points to 127.0.0.1:9000 (the app's local port), MTU lowered to 1280.\nPaste it into FreeTurn / vk-turn-proxy-ios / focsq, or scan the QR.",
@@ -570,8 +606,8 @@ $i = [
         'ru' => 'как подключиться',
     ],
     'turn help text'  => [
-        'en' => "<b>1.</b> create a VK call (VK app/web -> Calls -> create), copy the join link;\n<b>2.</b> in this menu add a device and paste that link;\n<b>3.</b> install the client app: FreeTurn (Android), vk-turn-proxy-ios (iOS), focsq (Win/Linux);\n<b>4.</b> in the app set server = <ip:56000> and vk link = the link from step 2;\n<b>5.</b> import the .conf from 'download config' (or scan QR) — it already points to 127.0.0.1:9000;\n<b>6.</b> set DNS 8.8.8.8 in the app, disable Android Private DNS, connect.\n\nIf it stops working: the call link expired — create a new call and paste the new link.",
-        'ru' => "<b>1.</b> создайте звонок в VK (VK -> Звонки -> создать), скопируйте ссылку;\n<b>2.</b> в этом меню добавьте устройство и вставьте ссылку;\n<b>3.</b> поставьте клиент: FreeTurn (Android), vk-turn-proxy-ios (iOS), focsq (Win/Linux);\n<b>4.</b> в приложении укажите server = <ip:56000> и vk link = ссылку из шага 2;\n<b>5.</b> импортируйте .conf из «скачать настройки» (или отсканируйте QR) — там уже 127.0.0.1:9000;\n<b>6.</b> в приложении поставьте DNS 8.8.8.8, отключите Android Private DNS, подключитесь.\n\nЕсли перестало работать: ссылка на звонок истекла — создайте новый звонок и вставьте новую ссылку.",
+        'en' => "<b>1.</b> set the shared link once: 'set shared link' in this menu (create a call in VK -> Calls -> create and copy the join link);\n<b>2.</b> add devices — they all pick up the shared link automatically (a device may keep its own link instead);\n<b>3.</b> install the client app: FreeTurn (Android), vk-turn-proxy-ios (iOS), focsq (Win/Linux);\n<b>4.</b> in the app set server = <ip:udp port> and vk link = the shared link;\n<b>5.</b> import the .conf from 'download config' (or scan QR) — it already points to 127.0.0.1:9000;\n<b>6.</b> set DNS 8.8.8.8 in the app, disable Android Private DNS, connect.\n\nThe link stays valid until the call is ended 'for everyone'. If the tunnel dies, replace the shared link once — every device picks up the new one.",
+        'ru' => "<b>1.</b> задайте общую ссылку один раз: «задать общую ссылку» в этом меню (создайте звонок в VK -> Звонки -> создать и скопируйте ссылку);\n<b>2.</b> добавляйте устройства — общая ссылка подставится автоматически (у устройства может быть и своя);\n<b>3.</b> поставьте клиент: FreeTurn (Android), vk-turn-proxy-ios (iOS), focsq (Win/Linux);\n<b>4.</b> в приложении укажите server = <ip:udp-порт> и vk link = общую ссылку;\n<b>5.</b> импортируйте .conf из «скачать настройки» (или отсканируйте QR) — там уже 127.0.0.1:9000;\n<b>6.</b> в приложении поставьте DNS 8.8.8.8, отключите Android Private DNS, подключитесь.\n\nСсылка живёт, пока не нажать «завершить звонок для всех». Если туннель отвалился — замените общую ссылку один раз, её подхватят все устройства.",
     ],
     'call'  => [
         'en' => 'call (WebRTC)',

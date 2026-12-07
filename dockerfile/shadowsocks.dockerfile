@@ -1,16 +1,14 @@
 ARG image
 FROM $image
-RUN apk add git xz \
-    && wget -O shadowsocks-rust.x86_64-unknown-linux-musl.tar.xz $(wget -q -O - https://api.github.com/repos/shadowsocks/shadowsocks-rust/releases/latest | grep browser_download_url | cut -d\" -f4 | egrep '.x86_64-unknown-linux-musl.tar.xz$') \
-    && tar -xf shadowsocks-rust.x86_64-unknown-linux-musl.tar.xz \
-    && wget -O v2ray-plugin-linux-amd64.tar.gz $(wget -q -O - https://api.github.com/repos/teddysun/v2ray-plugin/releases/latest | grep browser_download_url | cut -d\" -f4 | egrep 'v2ray-plugin-linux-amd64') \
-    && tar -xf v2ray-plugin-linux-amd64.tar.gz \
-    && mv sslocal /usr/bin/ \
-    && mv ssserver /usr/bin/ \
-    && mv ssmanager /usr/bin/ \
-    && mv ssservice /usr/bin/ \
-    && mv ssurl /usr/bin/ \
-    && mv v2ray-plugin_linux_amd64 /usr/bin/v2ray-plugin \
-    && rm v2ray-plugin-linux-amd64.tar.gz \
-    && rm shadowsocks-rust.x86_64-unknown-linux-musl.tar.xz
+# нужны только сервер и локальный клиент (+v2ray-plugin для ws),
+# ssmanager/ssservice/ssurl в боте не используются. git тоже не нужен — был лишним.
+RUN apk add --no-cache --virtual .unpack xz \
+    && wget -O /tmp/ss.tar.xz "$(wget -q -O - https://api.github.com/repos/shadowsocks/shadowsocks-rust/releases/latest | grep browser_download_url | cut -d'"' -f4 | egrep '.x86_64-unknown-linux-musl.tar.xz$')" \
+    && tar -xJf /tmp/ss.tar.xz -C /tmp \
+    && install -m 0755 /tmp/ssserver /tmp/sslocal /usr/bin/ \
+    && wget -O /tmp/v2p.tar.gz "$(wget -q -O - https://api.github.com/repos/teddysun/v2ray-plugin/releases/latest | grep browser_download_url | cut -d'"' -f4 | egrep 'v2ray-plugin-linux-amd64')" \
+    && tar -xzf /tmp/v2p.tar.gz -C /tmp \
+    && install -m 0755 /tmp/v2ray-plugin_linux_amd64 /usr/bin/v2ray-plugin \
+    && apk del .unpack \
+    && rm -rf /tmp/* /var/cache/apk/*
 ENV ENV="/root/.ashrc"

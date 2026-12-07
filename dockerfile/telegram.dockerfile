@@ -1,14 +1,11 @@
-# telemt (MTProxy на Rust) — релизный статический бинарник вместо сборки MTProxy из исходников.
-# Один процесс закрывает classic (plain), secure (dd) и FakeTLS (ee) + нативный WEB-листенер
-# для web-mtproto, поэтому tproxy-server и второй инстанс прокси больше не нужны.
+# telemt (MTProxy на Rust) — релизный musl-бинарник, статический (`ldd`: "statically linked"),
+# поэтому рантайму не нужны glibc/libssl/zlib: хватает alpine + CA-бандл для TLS-fronting.
+# Один процесс закрывает classic (plain), secure (dd) и FakeTLS (ee) + нативный WEB-листенер.
 ARG TELEMT_VERSION=3.5.17
 
-FROM ubuntu:22.04 AS builder
+FROM alpine:3.23 AS builder
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl \
-        ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache curl ca-certificates tar
 
 ARG TELEMT_VERSION
 ARG TARGETARCH
@@ -21,20 +18,15 @@ RUN set -eux; \
     esac; \
     curl -fsSL -o /tmp/telemt.tar.gz \
         "https://github.com/telemt/telemt/releases/download/${TELEMT_VERSION}/${asset}.tar.gz"; \
+    mkdir -p /out; \
     tar -xzf /tmp/telemt.tar.gz -C /tmp; \
-    install -m 0755 /tmp/telemt /usr/local/bin/telemt
+    install -m 0755 /tmp/telemt /out/telemt
 
-# Runtime stage - minimal Ubuntu
-FROM ubuntu:22.04
+# ── рантайм: только статический бинарник и CA-сертификаты ─────────────────────
+FROM alpine:3.23
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libssl3 \
-        zlib1g \
-        curl \
-        ca-certificates \
-        vim-common \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache ca-certificates curl
 
-COPY --from=builder /usr/local/bin/telemt /usr/local/bin/telemt
+COPY --from=builder /out/telemt /usr/local/bin/telemt
 
 ENV PATH="/usr/local/bin:$PATH"

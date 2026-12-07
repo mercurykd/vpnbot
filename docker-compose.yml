@@ -115,7 +115,7 @@ services:
             timeout: 5s
             retries: 3
     php:
-        image: mercurykd/vpnbot-php:1.8
+        image: mercurykd/vpnbot-php:1.9
         build:
             dockerfile: dockerfile/php.dockerfile
             args:
@@ -168,7 +168,7 @@ services:
             timeout: 5s
             retries: 5
     service:
-        image: mercurykd/vpnbot-php:1.8
+        image: mercurykd/vpnbot-php:1.9
         build:
             dockerfile: dockerfile/php.dockerfile
             args:
@@ -222,7 +222,7 @@ services:
             - dnstt
             - hy
     wg:
-        image: mercurykd/vpnbot-wg:1.8
+        image: mercurykd/vpnbot-wg:1.9
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -259,7 +259,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     wg1:
-        image: mercurykd/vpnbot-wg:1.8
+        image: mercurykd/vpnbot-wg:1.9
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -330,7 +330,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     tg:
-        image: mercurykd/vpnbot-tg:1.4
+        image: mercurykd/vpnbot-tg:1.5
         build:
             dockerfile: dockerfile/telegram.dockerfile
         volumes:
@@ -358,7 +358,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     xr:
-        image: mercurykd/vpnbot-xr:1.9
+        image: mercurykd/vpnbot-xr:1.10
         build:
             dockerfile: dockerfile/xray.dockerfile
             args:
@@ -450,7 +450,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     wp:
-        image: mercurykd/vpnbot-wg:1.8
+        image: mercurykd/vpnbot-wg:1.9
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -518,7 +518,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     call:
-        image: mercurykd/vpnbot-call:1.0
+        image: mercurykd/vpnbot-call:1.1
         build:
             dockerfile: dockerfile/call.dockerfile
         volumes:
@@ -543,7 +543,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     proxy:
-        image: mercurykd/vpnbot-ss:1.3
+        image: mercurykd/vpnbot-ss:1.4
         build:
             dockerfile: dockerfile/shadowsocks.dockerfile
             args:
@@ -572,7 +572,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     ss:
-        image: mercurykd/vpnbot-ss:1.3
+        image: mercurykd/vpnbot-ss:1.4
         build:
             dockerfile: dockerfile/shadowsocks.dockerfile
             args:
@@ -628,7 +628,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     hy:
-        image: mercurykd/vpnbot-hysteria:1.0
+        image: mercurykd/vpnbot-hysteria:1.1
         build:
             dockerfile: dockerfile/hysteria.dockerfile
             args:

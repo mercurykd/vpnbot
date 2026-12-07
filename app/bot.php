@@ -364,6 +364,15 @@ class Bot
             case preg_match('~^/turnHelp$~', $this->input['callback'], $m):
                 $this->turnHelp();
                 break;
+            case preg_match('~^/turnLink$~', $this->input['callback'], $m):
+                $this->turnLinkPrompt();
+                break;
+            case preg_match('~^/turnLinkDel$~', $this->input['callback'], $m):
+                $this->turnLinkDel();
+                break;
+            case preg_match('~^/turnDevLinkDel (\d+)$~', $this->input['callback'], $m):
+                $this->turnDevLinkDel($m[1]);
+                break;
             case preg_match('~^/call$~', $this->input['callback'], $m):
                 $this->callMenu();
                 break;
@@ -1324,6 +1333,34 @@ class Bot
         return array_values((array) ($this->getPacConf()['turnDevices'] ?? []));
     }
 
+    // общая ссылка на звонок: одна на весь сервер, чтобы не вставлять её каждому устройству
+    protected function turnLink()
+    {
+        return trim((string) ($this->getPacConf()['turnLink'] ?? ''));
+    }
+
+    protected function turnLinkTs()
+    {
+        return (int) ($this->getPacConf()['turnLinkTs'] ?? 0);
+    }
+
+    // принимаем полную ссылку (vk/telemost) или голый токен звонка
+    protected function turnNormalizeLink($link)
+    {
+        $link = trim((string) $link);
+        if ($link !== '' && strpos($link, '/') === false && preg_match('~^[A-Za-z0-9_-]{6,}$~', $link)) {
+            $link = 'https://vk.com/call/join/' . $link;
+        }
+        return $link;
+    }
+
+    // своя ссылка устройства важнее общей
+    protected function turnDevLinkOf(array $d)
+    {
+        $own = trim((string) ($d['link'] ?? ''));
+        return $own !== '' ? $own : $this->turnLink();
+    }
+
     protected function turnStatus()
     {
         if (!$this->serviceRunning('turn', true)) {
@@ -1360,12 +1397,22 @@ class Bot
             $text[] = $this->i18n('turn vless warn');
         }
         $text[]  = $this->i18n('turn note');
+        $link    = $this->turnLink();
+        $ts      = $this->turnLinkTs();
+        $text[]  = $this->i18n('turn shared link') . ': '
+            . ($link === ''
+                ? $this->i18n('turn link none')
+                : '<code>' . htmlspecialchars($link) . '</code>' . ($ts > 0 ? ' (' . date('d.m.Y H:i', $ts) . ')' : ''));
         if (empty($devices)) {
             $text[] = $this->i18n('turn no devices');
         } else {
             foreach ($devices as $i => $d) {
+                $own    = trim((string) ($d['link'] ?? ''));
+                $eff    = $this->turnDevLinkOf($d);
                 $text[] = ($i + 1) . ". " . htmlspecialchars((string) ($d['name'] ?? 'device'))
-                    . (trim((string) ($d['link'] ?? '')) ? ' ✅' : ' ⚠ ' . $this->i18n('turn no link'));
+                    . ($eff === ''
+                        ? ' ⚠ ' . $this->i18n('turn no link')
+                        : ' ✅ ' . $this->i18n($own === '' ? 'turn link shared tag' : 'turn link own tag'));
             }
         }
         $data = [];
@@ -1383,6 +1430,20 @@ class Bot
                 'callback_data' => '/turnDevAdd',
             ],
         ];
+        $data[] = [
+            [
+                'text'          => $this->i18n($link === '' ? 'turn link set' : 'turn link change'),
+                'callback_data' => '/turnLink',
+            ],
+        ];
+        if ($link !== '') {
+            $data[] = [
+                [
+                    'text'          => $this->i18n('turn link del'),
+                    'callback_data' => '/turnLinkDel',
+                ],
+            ];
+        }
         $data[] = [
             [
                 'text'          => $this->i18n('turn mode') . ': ' . $this->turnMode(),
@@ -1424,10 +1485,13 @@ class Bot
             return;
         }
         $d      = $devices[$i];
-        $link   = trim((string) ($d['link'] ?? ''));
+        $own    = trim((string) ($d['link'] ?? ''));
+        $link   = $this->turnDevLinkOf($d);
         $text   = [];
         $text[] = "Menu -> " . $this->i18n('turn') . ' -> ' . htmlspecialchars((string) ($d['name'] ?? 'device'));
-        $text[] = "vk link: " . ($link === '' ? '—' : '<code>' . htmlspecialchars($link) . '</code>');
+        $text[] = "vk link: " . ($link === ''
+            ? '—'
+            : '<code>' . htmlspecialchars($link) . '</code> ' . $this->i18n($own === '' ? 'turn link shared tag' : 'turn link own tag'));
         $text[] = "server: <code>" . $this->getDomain() . ':' . $this->turnPort() . "</code>";
         $text[] = $this->i18n('turn device note');
         $data   = [
@@ -1437,27 +1501,35 @@ class Bot
                     'callback_data' => "/turnDevLink {$i}",
                 ],
             ],
-            [
+        ];
+        if ($own !== '') {
+            $data[] = [
                 [
-                    'text'          => $this->i18n('download config'),
-                    'callback_data' => "/turnConfShow {$i}",
+                    'text'          => $this->i18n('turn link del own'),
+                    'callback_data' => "/turnDevLinkDel {$i}",
                 ],
+            ];
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('download config'),
+                'callback_data' => "/turnConfShow {$i}",
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('rename'),
+                'callback_data' => "/turnDevName {$i}",
             ],
             [
-                [
-                    'text'          => $this->i18n('rename'),
-                    'callback_data' => "/turnDevName {$i}",
-                ],
-                [
-                    'text'          => $this->i18n('delete'),
-                    'callback_data' => "/turnDevDel {$i}",
-                ],
+                'text'          => $this->i18n('delete'),
+                'callback_data' => "/turnDevDel {$i}",
             ],
+        ];
+        $data[] = [
             [
-                [
-                    'text'          => $this->i18n('back'),
-                    'callback_data' => '/turn',
-                ],
+                'text'          => $this->i18n('back'),
+                'callback_data' => '/turn',
             ],
         ];
         $this->update(
@@ -1529,18 +1601,58 @@ class Bot
 
     public function setTurnDevLink($link, $i = 0)
     {
-        $link    = trim((string) $link);
+        $link    = $this->turnNormalizeLink($link);
         $c       = $this->getPacConf();
         $devices = array_values((array) ($c['turnDevices'] ?? []));
         $i       = (int) $i;
         if ($link !== '' && isset($devices[$i])) {
-            // принимаем и полную ссылку, и голый токен звонка
-            if (strpos($link, '/') === false && preg_match('~^[A-Za-z0-9_-]{6,}$~', $link)) {
-                $link = 'https://vk.com/call/join/' . $link;
-            }
             $devices[$i]['link'] = $link;
             $devices[$i]['ts']   = time();
             $c['turnDevices']    = $devices;
+            $this->setPacConf($c);
+        }
+        $this->turnDevice($i);
+    }
+
+    // общая ссылка: одна на сервер, устройства без своей ссылки берут её
+    public function turnLinkPrompt()
+    {
+        $r = $this->send($this->input['chat'], $this->i18n('turn shared link prompt'), $this->input['message_id'], reply: 'vk.com/call/join/...');
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'setTurnLink',
+                'args'          => [],
+            ];
+        }
+    }
+
+    public function setTurnLink($link)
+    {
+        $link = $this->turnNormalizeLink($link);
+        if ($link === '') {
+            $this->turnMenu();
+            return;
+        }
+        $this->patchPacConf(['turnLink' => $link, 'turnLinkTs' => time()]);
+        $this->turnMenu();
+    }
+
+    public function turnLinkDel()
+    {
+        $this->patchPacConf(['turnLink' => null, 'turnLinkTs' => null]);
+        $this->turnMenu();
+    }
+
+    // сброс своей ссылки устройства: оно снова начнёт использовать общую
+    public function turnDevLinkDel($i)
+    {
+        $c       = $this->getPacConf();
+        $devices = array_values((array) ($c['turnDevices'] ?? []));
+        $i       = (int) $i;
+        if (isset($devices[$i])) {
+            unset($devices[$i]['link']);
+            $c['turnDevices'] = $devices;
             $this->setPacConf($c);
         }
         $this->turnDevice($i);

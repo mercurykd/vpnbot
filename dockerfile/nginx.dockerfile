@@ -9,7 +9,7 @@ RUN apk add --no-cache git \
 
 FROM $image
 COPY --from=tproxy /tproxy-server /usr/local/bin/tproxy-server
-RUN apk add nginx-mod-stream \
-    && mkdir /var/cache/nginx
+RUN apk add --no-cache nginx-mod-stream \
+    && mkdir -p /var/cache/nginx
 ENV ENV="/root/.ashrc"
 
