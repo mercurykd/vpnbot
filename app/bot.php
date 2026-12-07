@@ -6441,14 +6441,14 @@ DNS-over-HTTPS with IP:
     {
         $mode   = $this->xrWarpMode();
         $text   = [];
-        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('warp');
-        $text[] = 'mode: ' . $this->i18n($mode) . ', wp: ' . $this->i18n($this->serviceRunning('wp') ? 'on' : 'off');
-        $text[] = $this->i18n('warp mode note');
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('exit mode');
+        $text[] = $this->i18n('exit mode') . ': ' . $this->i18n($mode) . ', wp: ' . $this->i18n($this->serviceRunning('wp') ? 'on' : 'off');
+        $text[] = $this->i18n('exit mode note');
 
         $data   = [
             [
                 [
-                    'text'          => $this->i18n('warp mode') . ': ' . $this->i18n($mode),
+                    'text'          => $this->i18n('exit mode') . ': ' . $this->i18n($mode),
                     'callback_data' => '/xtlswarpmode',
                 ],
             ],
@@ -6459,7 +6459,7 @@ DNS-over-HTTPS with IP:
         $data[]        = [
             [
                 'text'          => $this->i18n('back'),
-                'callback_data' => "/routes",
+                'callback_data' => "/xray",
             ],
         ];
         $this->update(
@@ -6499,7 +6499,7 @@ DNS-over-HTTPS with IP:
         $c      = $this->getPacConf();
         $final  = $this->xrFinal();
         $text   = [];
-        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('final outbound');
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('final outbound');
         $text[] = $this->i18n('final outbound note');
         if ($this->xrWarpMode() === 'on') {
             $text[] = $this->i18n('final outbound on warn');
@@ -6535,7 +6535,7 @@ DNS-over-HTTPS with IP:
         $data[] = [
             [
                 'text'          => $this->i18n('back'),
-                'callback_data' => '/routes',
+                'callback_data' => '/xray',
             ],
         ];
         $this->update(
@@ -9379,6 +9379,17 @@ DNS-over-HTTPS with IP:
                 'callback_data' => '/addLinkDomain',
             ],
         ];
+        // выход серверного ядра: режим warp и финальный outbound
+        $data[] = [
+            [
+                'text'          => $this->i18n('exit mode') . ': ' . $this->i18n($this->xrWarpMode()),
+                'callback_data' => '/xtlswarpmode',
+            ],
+            [
+                'text'          => $this->i18n('final outbound') . ': ' . $this->xrFinalName($this->xrFinal()),
+                'callback_data' => '/xtlsfinal',
+            ],
+        ];
         $data[] = [
             [
                 'text'          => $this->i18n('routes'),
@@ -9530,14 +9541,6 @@ DNS-over-HTTPS with IP:
             [[
                 'text'          => $this->i18n('block'),
                 'callback_data' => "/xtlsblock",
-            ]],
-            [[
-                'text'          => $this->i18n('warp') . ': ' . $this->i18n($this->xrWarpMode()),
-                'callback_data' => "/xtlswarpmode",
-            ]],
-            [[
-                'text'          => $this->i18n('final outbound') . ': ' . $this->xrFinalName($this->xrFinal()),
-                'callback_data' => "/xtlsfinal",
             ]],
             [[
                 'text'          => "domains",

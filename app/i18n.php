@@ -449,11 +449,11 @@ $i = [
         'en' => 'rules',
         'ru' => 'по списку',
     ],
-    'warp mode'  => [
-        'en' => 'warp mode',
-        'ru' => 'режим warp',
+    'exit mode'  => [
+        'en' => 'exit mode',
+        'ru' => 'режим выхода',
     ],
-    'warp mode note'  => [
+    'exit mode note'  => [
         'en' => "off — server xray goes out directly; rules — only the list below goes via warp/an external profile; on — everything except the block list goes via warp.",
         'ru' => "off — серверный xray ходит напрямую; по списку — через warp/внешний профиль идут только пункты списка ниже; on — через warp идёт всё, кроме block-списка.",
     ],
@@ -466,8 +466,8 @@ $i = [
         'ru' => "outbound для всего VLESS-трафика, который не попал в списки: напрямую (VPS), warp (встроенный) или любой внешний профиль. Действует только на серверный xray, не на клиентов.",
     ],
     'final outbound on warn'  => [
-        'en' => "warp mode is 'on': everything already goes via warp, the choice here is ignored.",
-        'ru' => "режим warp = on: всё уже идёт через warp, выбор здесь игнорируется.",
+        'en' => "exit mode is 'on': everything already goes via warp, the choice here is ignored.",
+        'ru' => "режим выхода = on: всё уже идёт через warp, выбор здесь игнорируется.",
     ],
     'hosts'  => [
         'en' => 'hosts',
