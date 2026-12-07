@@ -12698,7 +12698,8 @@ DNS-over-HTTPS with IP:
             }
             $c['dns']['allowed_clients'][] = getenv('WGADDRESS');
             $c['dns']['allowed_clients'][] = getenv('WG1ADDRESS');
-            $c['dns']['allowed_clients'][] = '10.0.2.0/24'; // openconnect
+            $c['dns']['allowed_clients'][] = '10.10.2.0/24'; // openconnect
+            $c['dns']['allowed_clients'][] = '10.0.2.0/24'; // старый пул openconnect (на время перехода)
             if (!empty($xr = $this->getXray())) {
                 foreach ($xr['inbounds'][0]['settings']['clients'] as $v) {
                     $c['dns']['allowed_clients'][] = $v['id'];
