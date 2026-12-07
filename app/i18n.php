@@ -470,8 +470,12 @@ $i = [
         'ru' => 'ничего (напрямую)',
     ],
     'warp list note'  => [
-        'en' => 'domains and subnets with their own outbound (warp by default); used only when server routing = rules. Tap an item to switch off -> warp -> external profile',
-        'ru' => 'домены и подсети со своим outbound\'ом (по умолчанию warp); работают только когда режим маршрута сервера = «по списку». клик по пункту переключает выкл -> warp -> внешний профиль',
+        'en' => 'server routes: a resource goes to its own outbound. off = the item takes no part in the rules, as server routing = goes with the mode above, via warp / via <profile> = forced to that node. Tap an item to switch.',
+        'ru' => 'маршруты сервера: ресурс идёт через свой outbound. выкл = пункт вообще не участвует в правилах, как маршрут сервера = идёт по режиму выше, via warp / via <профиль> = принудительно туда. клик по пункту переключает.',
+    ],
+    'as server routing'  => [
+        'en' => 'as server routing',
+        'ru' => 'как маршрут сервера',
     ],
     'hosts'  => [
         'en' => 'hosts',
