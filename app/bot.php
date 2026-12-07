@@ -762,6 +762,15 @@ class Bot
             case preg_match('~^/xtlswarp(?: (\d+))?$~', $this->input['callback'], $m):
                 $this->xtlswarp(($m[1] ?? 0) ?: 0);
                 break;
+            case preg_match('~^/xtlswarpmode$~', $this->input['callback'], $m):
+                $this->xlWarpMode();
+                break;
+            case preg_match('~^/xtlsfinal$~', $this->input['callback'], $m):
+                $this->xtlsfinal();
+                break;
+            case preg_match('~^/xlFinalSet (warp|\d+)$~', $this->input['callback'], $m):
+                $this->xlFinalSet($m[1]);
+                break;
             case preg_match('~^/xtlsproxy(?: (\d+))?$~', $this->input['callback'], $m):
                 $this->xtlsproxy(($m[1] ?? 0) ?: 0);
                 break;
@@ -4865,6 +4874,7 @@ DNS-over-HTTPS with IP:
                 $this->xtlssubnet($page);
                 break;
             case 'externaloutbounds':
+                $this->xrayUpdateRules();
                 $this->xtlsexternal($page);
                 break;
             case 'rulessetlist':
@@ -4887,10 +4897,61 @@ DNS-over-HTTPS with IP:
         }
     }
 
+    // режим выхода серверного xray через WARP: off | rules | on
+    protected function xrWarpMode(): string
+    {
+        $p = $this->getPacConf();
+        $m = (string) ($p['xrwarp'] ?? '');
+        if (!in_array($m, ['off', 'rules', 'on'], true)) {
+            // совместимость со старой схемой: признаком был непустой warplist
+            $m = !empty(array_filter((array) ($p['warplist'] ?? []))) ? 'rules' : 'off';
+        }
+        return $m;
+    }
+
+    protected function xrWarpNext(): string
+    {
+        return ['off' => 'rules', 'rules' => 'on', 'on' => 'off'][$this->xrWarpMode()];
+    }
+
+    // финальный (дефолтный) outbound серверного xray: '' — direct, 'warp' или ссылка на внешний профиль
+    protected function xrFinal(): string
+    {
+        return (string) ($this->getPacConf()['xrfinal'] ?? '');
+    }
+
+    public function xrFinalName(string $final): string
+    {
+        if ($final === 'warp') {
+            return $this->i18n('warp');
+        }
+        if ($final !== '' && !empty($this->parseNode($final))) {
+            return $this->listTargetName($final);
+        }
+        return $this->i18n('direct');
+    }
+
+    // делит значения списка на домены и подсети
+    protected function splitRoutes(array $values): array
+    {
+        $domains = [];
+        $ips     = [];
+        foreach ($values as $value) {
+            if (preg_match('~^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$~', (string) $value)) {
+                $ips[] = (string) $value;
+            } else {
+                $domains[] = (string) $value;
+            }
+        }
+        return [$domains, $ips];
+    }
+
     public function xrayUpdateRules()
     {
         $c  = $this->getPacConf();
         $xr = $this->getXray();
+        $mode = $this->xrWarpMode();
+        $warp = $mode !== 'off';
         $xr['outbounds'] = [
             [
                 "protocol" => "freedom",
@@ -4900,7 +4961,10 @@ DNS-over-HTTPS with IP:
                 "protocol" => "blackhole",
                 "tag"      => "block",
             ],
-            [
+        ];
+        // WARP — встроенный outbound серверного ядра (socks в контейнер wp/microsocks)
+        if ($warp) {
+            $xr['outbounds'][] = [
                 "protocol" => "socks",
                 "tag"      => "warp",
                 "settings" => [
@@ -4911,8 +4975,21 @@ DNS-over-HTTPS with IP:
                         ],
                     ],
                 ],
-            ],
-        ];
+            ];
+        }
+        // внешние профили — такие же outbound'ы серверного ядра, как у клиентов
+        $ext = [];
+        foreach ($this->extProfiles($c) as $i => $link) {
+            $node = (array) $this->parseNode($link);
+            if (empty($node)) {
+                continue;
+            }
+            $out = $this->hopOutbound($node, 'v2ray', 'ext' . ($i + 1));
+            if (!empty($out['settings'])) {
+                $xr['outbounds'][] = $out;
+                $ext[$link]        = (string) $out['tag'];
+            }
+        }
         $rules = [];
         if (!empty($c['blocklist']) && !empty(array_filter($c['blocklist']))) {
             $domains = array_keys(array_filter($c['blocklist'], function ($v, $k){
@@ -4962,53 +5039,51 @@ DNS-over-HTTPS with IP:
                 ];
             }
         }
-        if (!empty($c['warplist']) && !empty(array_filter($c['warplist']))) {
-            $domains = array_keys(array_filter($c['warplist'], function ($v, $k){
-                    if (!empty($v)) {
-                        if (!preg_match('~^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$~', $k)) {
-                            return true;
-                        }
-                    }
-                    return false;
-                }, ARRAY_FILTER_USE_BOTH));
-            if (!empty($domains)) {
-                $rules[] = [
-                    "type"        => "field",
-                    "outboundTag" => "warp",
-                    "domain"      => array_keys(array_filter($c['warplist'], function ($v, $k){
-                        if (!empty($v)) {
-                            if (!preg_match('~^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$~', $k)) {
-                                return true;
-                            }
-                        }
-                        return false;
-                    }, ARRAY_FILTER_USE_BOTH)),
-                ];
+        // warp list: каждый пункт может указывать на warp или на внешний профиль (off — не трогаем)
+        if ($mode === 'rules') {
+            $groups = [];
+            foreach ((array) ($c['warplist'] ?? []) as $value => $target) {
+                if (empty($target)) {
+                    continue;
+                }
+                $tag = (true === $target || 'warp' === $target) ? 'warp' : ($ext[(string) $target] ?? '');
+                if ($tag === '' || ('warp' === $tag && !$warp)) {
+                    continue;
+                }
+                $groups[$tag][] = (string) $value;
+            }
+            foreach ($groups as $tag => $values) {
+                [$domains, $ips] = $this->splitRoutes($values);
+                if (!empty($domains)) {
+                    $rules[] = [
+                        "type"        => "field",
+                        "outboundTag" => $tag,
+                        "domain"      => $domains,
+                    ];
+                }
+                if (!empty($ips)) {
+                    $rules[] = [
+                        "type"        => "field",
+                        "outboundTag" => $tag,
+                        "ip"          => $ips,
+                    ];
+                }
             }
         }
-        if (!empty($c['warplist']) && !empty(array_filter($c['warplist']))) {
-            $ips = array_keys(array_filter($c['warplist'], function ($v, $k){
-                    if (!empty($v)) {
-                        if (preg_match('~^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$~', $k)) {
-                            return true;
-                        }
-                    }
-                    return false;
-                }, ARRAY_FILTER_USE_BOTH));
-            if (!empty($ips)) {
-                $rules[] = [
-                    "type"        => "field",
-                    "outboundTag" => "warp",
-                    "ip"          => array_keys(array_filter($c['warplist'], function ($v, $k){
-                        if (!empty($v)) {
-                            if (preg_match('~^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$~', $k)) {
-                                return true;
-                            }
-                        }
-                        return false;
-                    }, ARRAY_FILTER_USE_BOTH)),
-                ];
-            }
+        // финальный выход серверного ядра: режим on или выбранный outbound для всего остального
+        $final = $mode === 'on' ? 'warp' : $this->xrFinal();
+        if ($final === 'warp' && $warp) {
+            $rules[] = [
+                "type"        => "field",
+                "outboundTag" => "warp",
+                "network"     => "tcp,udp",
+            ];
+        } elseif ($final !== '' && !empty($ext[$final])) {
+            $rules[] = [
+                "type"        => "field",
+                "outboundTag" => $ext[$final],
+                "network"     => "tcp,udp",
+            ];
         }
         $xr['routing']['rules'] = $rules ?: [];
         $this->restartXray($xr);
@@ -6364,10 +6439,24 @@ DNS-over-HTTPS with IP:
 
     public function xtlswarp($page = 0)
     {
-        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> warp list';
+        $mode   = $this->xrWarpMode();
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('warp');
+        $text[] = 'mode: ' . $this->i18n($mode) . ', wp: ' . $this->i18n($this->serviceRunning('wp') ? 'on' : 'off');
+        $text[] = $this->i18n('warp mode note');
 
-        [$data] = $this->listPac('warplist', $page, 'xtlswarp');
-        $data[] = [
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('warp mode') . ': ' . $this->i18n($mode),
+                    'callback_data' => '/xtlswarpmode',
+                ],
+            ],
+        ];
+        [$list, $rows] = $this->listPac('warplist', $page, 'xtlswarp');
+        $data          = array_merge($data, $list);
+        $text          = array_merge($text, $rows ?: []);
+        $data[]        = [
             [
                 'text'          => $this->i18n('back'),
                 'callback_data' => "/routes",
@@ -6379,6 +6468,103 @@ DNS-over-HTTPS with IP:
             implode("\n", $text ?: ['...']),
             $data ?: false,
         );
+    }
+
+    // режим WARP для серверного xray: off -> rules -> on -> off
+    public function xlWarpMode()
+    {
+        $c           = $this->getPacConf();
+        $c['xrwarp'] = $this->xrWarpNext();
+        $this->setPacConf($c);
+        $this->xrayUpdateRules();
+        $this->xtlswarp();
+    }
+
+    // warplist: off -> warp -> внешние узлы -> off
+    public function nextWarpTarget($value, array $ext)
+    {
+        if (empty($value)) {
+            return 'warp';
+        }
+        if (!is_string($value) || $value === 'warp') {
+            return $ext[0] ?? false;
+        }
+        $i = array_search($value, $ext, true);
+        return $i === false ? false : ($ext[$i + 1] ?? false);
+    }
+
+    // финальный (дефолтный) outbound серверного xray: direct / warp / внешний профиль
+    public function xtlsfinal()
+    {
+        $c      = $this->getPacConf();
+        $final  = $this->xrFinal();
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('final outbound');
+        $text[] = $this->i18n('final outbound note');
+        if ($this->xrWarpMode() === 'on') {
+            $text[] = $this->i18n('final outbound on warn');
+        }
+        $data = [
+            [
+                [
+                    'text'          => ($final === '' ? '✅ ' : '') . $this->i18n('direct'),
+                    'callback_data' => '/xlFinalSet 0',
+                ],
+            ],
+            [
+                [
+                    'text'          => ($final === 'warp' ? '✅ ' : '') . $this->i18n('warp') . ($this->xrWarpMode() === 'off' ? ' (' . $this->i18n('off') . ')' : ''),
+                    'callback_data' => '/xlFinalSet warp',
+                ],
+            ],
+        ];
+        foreach ($this->extProfiles($c) as $i => $link) {
+            $data[] = [
+                [
+                    'text'          => ($final === $link ? '✅ ' : '') . $this->listTargetName($link),
+                    'callback_data' => '/xlFinalSet ' . ($i + 1),
+                ],
+            ];
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('external outbounds'),
+                'callback_data' => '/xtlsexternal',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => '/routes',
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    public function xlFinalSet($value)
+    {
+        $c     = $this->getPacConf();
+        $value = (string) $value;
+        if ($value === 'warp') {
+            $c['xrfinal'] = 'warp';
+        } elseif ((int) $value > 0) {
+            $link = $this->extProfiles($c)[(int) $value - 1] ?? '';
+            if ($link !== '') {
+                $c['xrfinal'] = $link;
+            } else {
+                unset($c['xrfinal']);
+            }
+        } else {
+            unset($c['xrfinal']);
+        }
+        $this->setPacConf($c);
+        $this->xrayUpdateRules();
+        $this->xtlsfinal();
     }
 
     public function xtlsproxy($page = 0)
@@ -6734,6 +6920,13 @@ DNS-over-HTTPS with IP:
                 if (is_string($v) && in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)) {
                     $name = $this->i18n('via') . ' ' . $this->listTargetName($v) . ': ' . $name;
                 }
+                // warplist серверного xray: warp или внешний профиль
+                if ($type === 'warplist') {
+                    $via = (true === $v || 'warp' === $v) ? $this->i18n('warp') : (is_string($v) ? $this->listTargetName($v) : '');
+                    if ($via !== '') {
+                        $name = $this->i18n('via') . ' ' . $via . ': ' . $name;
+                    }
+                }
                 $data[] = [
                     [
                         'text'          => $this->i18n($v ? 'on' : 'off') . ' ' . ($basename ? basename($k) . ' ' : '') . $name,
@@ -6796,9 +6989,13 @@ DNS-over-HTTPS with IP:
                 switch ($action) {
                     case 'change':
                         // списки с маршрутизацией: off -> основной -> внешние узлы -> off
-                        $conf[$type][$k] = in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)
-                            ? $this->nextListTarget($v, $this->extProfiles($conf))
-                            : !$v;
+                        if ($type === 'warplist') {
+                            $conf[$type][$k] = $this->nextWarpTarget($v, $this->extProfiles($conf));
+                        } else {
+                            $conf[$type][$k] = in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)
+                                ? $this->nextListTarget($v, $this->extProfiles($conf))
+                                : !$v;
+                        }
                         break;
                     case 'delete':
                         unset($conf[$type][$k]);
@@ -9335,11 +9532,15 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/xtlsblock",
             ]],
             [[
-                'text'          => $this->i18n('warp'),
-                'callback_data' => "/xtlswarp",
+                'text'          => $this->i18n('warp') . ': ' . $this->i18n($this->xrWarpMode()),
+                'callback_data' => "/xtlswarpmode",
             ]],
             [[
-                'text'          => 'domains',
+                'text'          => $this->i18n('final outbound') . ': ' . $this->xrFinalName($this->xrFinal()),
+                'callback_data' => "/xtlsfinal",
+            ]],
+            [[
+                'text'          => "domains",
                 'callback_data' => "/xtlsproxy",
             ]],
             [[
