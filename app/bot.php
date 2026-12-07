@@ -875,7 +875,8 @@ class Bot
 
     public function generateSecret()
     {
-        $this->secretSet(exec('head -c 16 /dev/urandom | xxd -ps'));
+        $secret = strtolower(trim((string) exec('head -c 16 /dev/urandom | xxd -ps')));
+        $this->secretSet($secret);
     }
 
     public function setSecret()
@@ -896,6 +897,21 @@ class Bot
 
     public function secretSet($secret)
     {
+        $secret = strtolower(trim((string) $secret));
+        // «0» — выключить mtproto: убираем конфиг, тогда супервизор не поднимет процесс
+        if ($secret === '0' || $secret === '') {
+            file_put_contents('/config/mtprotosecret', '0');
+            @unlink('/config/telemt/config.toml');
+            $this->tgRestart(false);
+            $this->mtproto();
+            return;
+        }
+        if (!preg_match('~^[a-f0-9]{32}$~', $secret)) {
+            $this->update($this->input['chat'], $this->input['message_id'], 'wrong secret: 32 hex chars or 0 to stop mtproto');
+            sleep(2);
+            $this->mtproto();
+            return;
+        }
         file_put_contents('/config/mtprotosecret', $secret);
         $this->restartTG();
         $this->mtproto();
@@ -930,7 +946,7 @@ class Bot
     public function restartTG()
     {
         $this->tgConf();
-        $this->tgRestart();
+        return $this->tgRestart();
     }
 
     // совместимость: раньше перестраивал конфиг tproxy-server, теперь — конфиг telemt
@@ -1020,12 +1036,21 @@ class Bot
         return true;
     }
 
-    // перезапуск telemt: процесс заново поднимет супервизор из start_tg.sh
-    public function tgRestart()
+    // перезапуск telemt: процесс заново поднимает супервизор из start_tg.sh.
+    // ждём, пока он реально поднимется: иначе pgrep сразу после pkill ловит паузу супервизора
+    // и меню показывает off, хотя ключ уже новый
+    public function tgRestart(bool $waitUp = true)
     {
-        $this->dockerExec('pkill -x telemt', 'tg');
         // добиваем инстансы старого MTProxy, если остались после обновления
-        $this->dockerExec('pkill -f mtproto-proxy', 'tg');
+        // ([m]tproto-proxy — чтобы pkill не поймал собственный sh -c)
+        $cmd = 'pkill -f "[m]tproto-proxy"; pkill -x telemt; i=0; while pgrep -x telemt >/dev/null && [ $i -lt 5 ]; do i=$((i+1)); sleep 1; done; ';
+        if ($waitUp) {
+            $cmd .= 'i=0; while [ $i -lt 10 ]; do pgrep -x telemt >/dev/null && exit 0; i=$((i+1)); sleep 1; done; exit 1';
+        } else {
+            $cmd .= 'exit 0';
+        }
+        $r = $this->dockerExec($cmd, 'tg');
+        return ($r['code'] ?? null) === 0;
     }
 
     // запрос к локальному Control API telemt (контейнер tg, порт 9091 наружу не публикуется)
@@ -2360,7 +2385,10 @@ class Bot
 
     public function linkMtproto()
     {
-        $s  = file_get_contents('/config/mtprotosecret');
+        $s  = strtolower(trim((string) @file_get_contents('/config/mtprotosecret')));
+        if (!preg_match('~^[a-f0-9]{32}$~', $s)) {
+            return '';
+        }
         $p  = $this->getPorts()['tg']['port'];
         $d  = trim(file_get_contents('/config/mtprotodomain') ?: 'yandex.ru');
         $d  = exec("echo $d | tr -d '\\n' | xxd -ps -c 200");
@@ -2370,7 +2398,10 @@ class Bot
 
     public function linkMtprotoWeb()
     {
-        $s  = trim(file_get_contents('/config/mtprotosecret'));
+        $s  = strtolower(trim((string) @file_get_contents('/config/mtprotosecret')));
+        if (!preg_match('~^[a-f\d]{32}$~', $s)) {
+            return '';
+        }
         $ip = $this->getDomain();
         $h  = $this->getHashBot();
         // ссылка с base path несёт секрет как unpadded base64url(0x70 + секрет)
@@ -2384,12 +2415,17 @@ class Bot
     {
         $d      = file_get_contents('/config/mtprotodomain') ?: 'yandex.ru';
         $adtag  = trim(file_exists('/config/mtprotoadtag') ? file_get_contents('/config/mtprotoadtag') : '');
-        $st     = $this->dockerExecOut('pgrep -x telemt', 'tg') ? 'on' : 'off';
+        $st     = 'off';
+        if ($this->serviceRunning('tg')) {
+            $st = trim($this->dockerExecOut('pgrep -x telemt', 'tg')) ? 'on' : 'off';
+        }
         $text[] = "Menu -> MTProto\n";
         $text[] = "status: $st\n";
         $text[] = "fake domain: <code>$d</code>\n";
         $text[] = "adtag: <code>" . ($adtag ?: 'off') . "</code>\n";
-        if ($st == 'on') {
+        // ссылка зависит от ключа, а не от того, успел ли процесс подняться после рестарта
+        $secret = strtolower(trim((string) @file_get_contents('/config/mtprotosecret')));
+        if (preg_match('~^[a-f0-9]{32}$~', $secret)) {
             $text[] = $this->linkMtproto();
             if (!empty($this->getPacConf()['domain'])) {
                 $web    = $this->linkMtprotoWeb();

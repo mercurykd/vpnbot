@@ -8,7 +8,8 @@ mkdir -p /config/telemt/tlsfront
     while true; do
         if [ -f /config/telemt/config.toml ]; then
             telemt /config/telemt/config.toml >>/logs/telemt 2>&1
-            sleep 5
+            # короткая пауза: бот ждёт подъём процесса в меню, 5 сек ощутимо тормозили UI
+            sleep 1
         else
             sleep 3
         fi
