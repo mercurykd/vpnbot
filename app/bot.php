@@ -6525,7 +6525,7 @@ DNS-over-HTTPS with IP:
     {
         $text   = [];
         $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('server routes');
-        $text[] = $this->i18n('warp list note') . ' (' . $this->i18n('server routing') . ': ' . $this->xrRouteName($this->xrRoute()) . ')';
+        $text[] = htmlspecialchars($this->i18n('warp list note'), ENT_QUOTES) . ' (' . $this->i18n('server routing') . ': ' . $this->xrRouteName($this->xrRoute()) . ')';
 
         [$data, $rows] = $this->listPac('warplist', $page, 'xtlswarp');
         $text          = array_merge($text, $rows ?: []);
@@ -6887,7 +6887,7 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/include $type",
             ],
         ];
-        $domains = $this->getPacConf()[$type];
+        $domains = $this->getPacConf()[$type] ?? [];
         if (!empty($domains)) {
             $all     = (int) ceil(count($domains) / $this->limit);
             $page    = min($page, $all - 1);
