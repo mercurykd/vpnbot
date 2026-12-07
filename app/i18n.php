@@ -569,6 +569,18 @@ $i = [
         'en' => 'clear own link',
         'ru' => 'сбросить свою ссылку',
     ],
+    'ports apply note'  => [
+        'en' => 'a new port is applied immediately: only that container is recreated (a few seconds), the bot keeps running. If the recreate fails, a restart button appears.',
+        'ru' => 'новый порт применяется сразу: пересоздаётся только этот контейнер (несколько секунд), бот не перезапускается. Если пересоздать не удалось — появится кнопка restart.',
+    ],
+    'port applied'  => [
+        'en' => 'port applied without restarting the bot',
+        'ru' => 'порт применён без перезапуска бота',
+    ],
+    'port apply failed'  => [
+        'en' => 'could not apply the port on the fly, restart is required',
+        'ru' => 'не удалось применить порт на лету, нужен restart',
+    ],
     'turn device'  => [
         'en' => 'device',
         'ru' => 'устройство',
