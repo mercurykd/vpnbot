@@ -453,6 +453,10 @@ $i = [
         'en' => 'server routing',
         'ru' => 'маршрут сервера',
     ],
+    'server routes'  => [
+        'en' => 'server routes',
+        'ru' => 'маршруты сервера',
+    ],
     'all to warp'  => [
         'en' => 'all to warp',
         'ru' => 'всё в warp',
@@ -466,8 +470,8 @@ $i = [
         'ru' => 'ничего (напрямую)',
     ],
     'warp list note'  => [
-        'en' => 'domains and subnets with their own outbound (used in rules mode); tap an item to switch warp -> external profile -> off',
-        'ru' => 'домены и подсети со своим outbound\'ом (работает в режиме «по списку»); клик по пункту переключает warp -> внешний профиль -> выкл',
+        'en' => 'domains and subnets with their own outbound (warp by default); used only when server routing = rules. Tap an item to switch off -> warp -> external profile',
+        'ru' => 'домены и подсети со своим outbound\'ом (по умолчанию warp); работают только когда режим маршрута сервера = «по списку». клик по пункту переключает выкл -> warp -> внешний профиль',
     ],
     'hosts'  => [
         'en' => 'hosts',

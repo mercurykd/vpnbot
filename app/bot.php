@@ -6504,7 +6504,7 @@ DNS-over-HTTPS with IP:
     public function xtlswarp($page = 0)
     {
         $text   = [];
-        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('warp');
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('server routes');
         $text[] = $this->i18n('warp list note') . ' (' . $this->i18n('server routing') . ': ' . $this->xrRouteName($this->xrRoute()) . ')';
 
         [$data, $rows] = $this->listPac('warplist', $page, 'xtlswarp');
@@ -9506,7 +9506,7 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/xtlsblock",
             ]],
             [[
-                'text'          => $this->i18n('warp') . ' list',
+                'text'          => $this->i18n('server routes'),
                 'callback_data' => "/xtlswarp",
             ]],
             [[
