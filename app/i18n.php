@@ -449,25 +449,25 @@ $i = [
         'en' => 'rules',
         'ru' => 'по списку',
     ],
-    'exit mode'  => [
-        'en' => 'exit mode',
-        'ru' => 'режим выхода',
+    'server routing'  => [
+        'en' => 'server routing',
+        'ru' => 'маршрут сервера',
     ],
-    'exit mode note'  => [
-        'en' => "off — server xray goes out directly; rules — only the list below goes via warp/an external profile; on — everything except the block list goes via warp.",
-        'ru' => "off — серверный xray ходит напрямую; по списку — через warp/внешний профиль идут только пункты списка ниже; on — через warp идёт всё, кроме block-списка.",
+    'all to warp'  => [
+        'en' => 'all to warp',
+        'ru' => 'всё в warp',
     ],
-    'final outbound'  => [
-        'en' => 'server exit',
-        'ru' => 'выход сервера',
+    'all to'  => [
+        'en' => 'all to',
+        'ru' => 'всё в',
     ],
-    'final outbound note'  => [
-        'en' => "outbound for all VLESS traffic that did not match the lists: direct (VPS), warp (built-in) or any external profile. Affects the server xray only, not clients.",
-        'ru' => "outbound для всего VLESS-трафика, который не попал в списки: напрямую (VPS), warp (встроенный) или любой внешний профиль. Действует только на серверный xray, не на клиентов.",
+    'none'  => [
+        'en' => 'none (direct)',
+        'ru' => 'ничего (напрямую)',
     ],
-    'final outbound on warn'  => [
-        'en' => "exit mode is 'on': everything already goes via warp, the choice here is ignored.",
-        'ru' => "режим выхода = on: всё уже идёт через warp, выбор здесь игнорируется.",
+    'warp list note'  => [
+        'en' => 'domains and subnets with their own outbound (used in rules mode); tap an item to switch warp -> external profile -> off',
+        'ru' => 'домены и подсети со своим outbound\'ом (работает в режиме «по списку»); клик по пункту переключает warp -> внешний профиль -> выкл',
     ],
     'hosts'  => [
         'en' => 'hosts',
