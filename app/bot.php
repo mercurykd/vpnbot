@@ -7270,6 +7270,165 @@ DNS-over-HTTPS with IP:
         return $r;
     }
 
+    // ── метрики сервера для главного меню ───────────────────────────────────────
+    // /proc в контейнере не виртуализируется (нет lxcfs), поэтому cpu/ram/io — хостовые.
+    // Диск считаем по bind-монтированию каталога проекта (/app) — это ФС хоста, не overlay.
+
+    public function sizeHuman(float $bytes, int $precision = 1): string
+    {
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $i     = 0;
+        while ($bytes >= 1024 && $i < count($units) - 1) {
+            $bytes /= 1024;
+            $i++;
+        }
+        return round($bytes, $i > 1 ? $precision : 0) . $units[$i];
+    }
+
+    // счётчики cpu из /proc/stat: [всего jiffies, простой (idle+iowait), iowait]
+    protected function cpuStat(): array
+    {
+        $lines = @file('/proc/stat', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        $line  = is_array($lines) ? (string) ($lines[0] ?? '') : '';
+        if (!preg_match('~^cpu\s+([\d\s]+)$~', trim($line), $m)) {
+            return [0, 0, 0];
+        }
+        $v = array_map('intval', preg_split('~\s+~', trim($m[1])));
+        return [
+            array_sum(array_slice($v, 0, 8)),
+            (int) (($v[3] ?? 0) + ($v[4] ?? 0)),
+            (int) ($v[4] ?? 0),
+        ];
+    }
+
+    // счётчики дисков из /proc/diskstats: суммы по целым дискам (без партиций, dm и loop)
+    protected function diskStat(): array
+    {
+        $r     = ['sectors' => 0, 'ticks' => 0, 'devices' => 0];
+        $lines = @file('/proc/diskstats', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        foreach (is_array($lines) ? $lines : [] as $line) {
+            if (!preg_match('~^\s*\d+\s+\d+\s+(\S+)\s+(.+)$~', $line, $m)) {
+                continue;
+            }
+            if (!preg_match('~^(?:sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)$~', $m[1])) {
+                continue;
+            }
+            $f = preg_split('~\s+~', trim($m[2]));
+            $r['sectors'] += (int) ($f[2] ?? 0) + (int) ($f[6] ?? 0); // прочитано + записано (сектор = 512 Б)
+            $r['ticks']   += (int) ($f[9] ?? 0);                      // мс, которые диск был занят
+            $r['devices']++;
+        }
+        return $r;
+    }
+
+    // замер cpu/ram/disk/io; результат кэшируется на $ttl секунд, чтобы не тратить
+    // 0.3 с на окно измерения при каждом нажатии кнопки
+    public function serverMetrics(int $ttl = 10): array
+    {
+        $cache = '/tmp/metrics.json';
+        $m     = json_decode((string) @file_get_contents($cache), true);
+        if (is_array($m) && !empty($m['ts']) && !empty($m['crit']) && time() - (int) $m['ts'] <= $ttl) {
+            return $m;
+        }
+
+        $t0 = hrtime(true);
+        $c1 = $this->cpuStat();
+        $d1 = $this->diskStat();
+        usleep(300000);
+        $c2 = $this->cpuStat();
+        $d2 = $this->diskStat();
+        $el = max(0.05, (hrtime(true) - $t0) / 1e9);
+
+        $jiffies = $c2[0] - $c1[0];
+        $cpu     = $jiffies > 0 ? (int) max(0, min(100, round(100 * (1 - ($c2[1] - $c1[1]) / $jiffies)))) : 0;
+        $iowait  = $jiffies > 0 ? (int) max(0, min(100, round(100 * ($c2[2] - $c1[2]) / $jiffies))) : 0;
+
+        $mbs  = max(0, $d2['sectors'] - $d1['sectors']) * 512 / 1048576 / $el;
+        $util = $d2['devices'] > 0
+            ? (int) max(0, min(100, round(100 * ($d2['ticks'] - $d1['ticks']) / ($el * 1000) / $d2['devices'])))
+            : 0;
+
+        $mem   = [];
+        $lines = @file('/proc/meminfo', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        foreach (is_array($lines) ? $lines : [] as $line) {
+            if (preg_match('~^(MemTotal|MemAvailable|MemFree):\s+(\d+)~i', $line, $mm)) {
+                $mem[strtolower($mm[1])] = (int) $mm[2] * 1024;
+            }
+        }
+        $ramTotal = (int) ($mem['memtotal'] ?? 0);
+        $ramFree  = (int) ($mem['memavailable'] ?? ($mem['memfree'] ?? 0));
+        $ram      = $ramTotal > 0 ? (int) max(0, min(100, round(100 * (1 - $ramFree / $ramTotal)))) : 0;
+
+        $path = '/';
+        foreach (['/app', '/docker', '/'] as $p) {
+            if ((float) @disk_total_space($p) > 0) {
+                $path = $p;
+                break;
+            }
+        }
+        $diskTotal = (float) @disk_total_space($path);
+        $diskFree  = (float) @disk_free_space($path);
+        $disk      = $diskTotal > 0 ? (int) max(0, min(100, round(100 * (1 - $diskFree / $diskTotal)))) : 0;
+
+        $load = explode(' ', trim((string) @file_get_contents('/proc/loadavg')));
+
+        $m = [
+            'ts'        => time(),
+            'cpu'       => $cpu,
+            'ram'       => $ram,
+            'ramUsed'   => max(0, $ramTotal - $ramFree),
+            'ramTotal'  => $ramTotal,
+            'disk'      => $disk,
+            'diskFree'  => $diskFree,
+            'diskTotal' => $diskTotal,
+            'io'        => round($mbs, 1),
+            'ioUtil'    => $util,
+            'load'      => (float) str_replace(',', '.', (string) ($load[0] ?? 0)),
+            // критично: cpu/ram/диск заняты на 90%+, диск занят на 90%+ времени, iowait 30%+
+            'crit'      => [
+                'cpu'  => $cpu >= 90,
+                'ram'  => $ramTotal > 0 && $ram >= 90,
+                'disk' => $diskTotal > 0 && $disk >= 90,
+                'io'   => $util >= 90 || $iowait >= 30,
+            ],
+        ];
+        @file_put_contents($cache, json_encode($m));
+        return $m;
+    }
+
+    // блок метрик для главного меню: 🟢 норма, 🔴 критично (цветного текста в Telegram нет)
+    public function metricsBlock(): string
+    {
+        $m    = $this->serverMetrics();
+        // нечего показывать (нет /proc или не смогли посчитать) — блока не будет
+        if (empty($m['ramTotal']) && empty($m['diskTotal']) && empty($m['cpu'])) {
+            return '';
+        }
+        $icon = fn(string $k) => $this->i18n($m['crit'][$k] ? 'off' : 'on');
+        $text = $this->alignColumns([
+            [
+                $icon('cpu') . ' cpu',
+                $icon('ram') . ' ram',
+                $icon('disk') . ' disk',
+                $icon('io') . ' io',
+            ],
+            [
+                $m['cpu'] . '%',
+                $m['ram'] . '%',
+                $m['disk'] . '%',
+                $m['io'] . ' MB/s',
+            ],
+            [
+                'load ' . $m['load'],
+                $this->sizeHuman($m['ramUsed']) . '/' . $this->sizeHuman($m['ramTotal']),
+                $this->sizeHuman($m['diskFree']) . ' free',
+                $m['ioUtil'] . '% util',
+            ],
+        ]);
+        // хвостовые пробелы выравнивания в <code> не нужны
+        return implode("\n", array_map('rtrim', explode("\n", $text)));
+    }
+
     public function menu($type = false, $arg = false, $return = false)
     {
         $conf   = $this->getPacConf();
@@ -7289,6 +7448,10 @@ DNS-over-HTTPS with IP:
             }
             $cron   = $this->dontshowcron ? '' : $this->i18n($this->dockerExecOut("pgrep -f '[c]ron.php'", 'service') ? 'on' : 'off') . ' cron';
             $main[] = 'v' . getenv('VER') . " $branch" . ($update ? ' (have updates)' : '');
+            $metrics = $this->metricsBlock();
+            if (!empty($metrics)) {
+                $main[] = "<code>$metrics</code>";
+            }
 
             if (!empty($conf['domain'])) {
                 $main[] = '';
