@@ -877,6 +877,12 @@ class Bot
             case preg_match('~^/importList (\w+)$~', $this->input['callback'], $m):
                 $this->importList($m[1]);
                 break;
+            case preg_match('~^/listSearch (\w+)$~', $this->input['callback'], $m):
+                $this->listSearch($m[1]);
+                break;
+            case preg_match('~^/listSearchDel (\w+)$~', $this->input['callback'], $m):
+                $this->listSearchDel($m[1]);
+                break;
             case preg_match('~^/rename (?P<arg>\d+(?:_(?:-)?\d+)?)$~', $this->input['callback'], $m):
                 $this->rename(...explode('_', $m['arg']));
                 break;
@@ -3022,9 +3028,12 @@ class Bot
                         }
                     } elseif (in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)) {
                         $value       = trim((string) ($t[1] ?? ''));
-                        $list[$t[0]] = str_starts_with($value, 'vless://') ? $value : (bool) $value;
+                        // значение может быть id узла (ext:<hash>) или ссылкой старого формата
+                        $list[$t[0]] = (str_starts_with($value, 'ext:') || str_contains($value, '://')) ? $value : (bool) $value;
                     } else {
-                        $list[$t[0]] = (bool) $t[1];
+                        $value       = trim((string) ($t[1] ?? ''));
+                        // server routes: 'warp' / id узла / ссылка — это не bool
+                        $list[$t[0]] = ($value === 'warp' || str_starts_with($value, 'ext:') || str_contains($value, '://')) ? $value : (bool) $value;
                     }
                 }
             }
@@ -3043,6 +3052,8 @@ class Bot
             $p        = $this->getPacConf();
             $p[$type] = $list;
             $this->setPacConf($p);
+            // список заменён целиком — фильтр поиска больше не нужен
+            $this->listFilterSet((string) $type, '');
         }
         $this->backXtlsList($type);
     }
@@ -3083,6 +3094,8 @@ class Bot
     {
         $period = 10;
         while (true) {
+            // разовая миграция списков на id узла (внутри стоит флаг, повторно не работает)
+            $this->migrateListTargets();
             $this->shutdownClient();
             $this->shutdownClientXr();
             $this->checkVersion();
@@ -4872,6 +4885,8 @@ DNS-over-HTTPS with IP:
             }
             ksort($conf[$type]);
             $this->setPacConf($conf);
+            // искали по фразе — сбрасываем фильтр, иначе новый пункт может не попасть на экран
+            $this->listFilterSet((string) $type, '');
             $page = (int) floor(array_search($v, array_keys($conf[$type])) / $this->limit);
         }
         $page = $page ?: -2;
@@ -4895,6 +4910,147 @@ DNS-over-HTTPS with IP:
             }
         }
         return $list;
+    }
+
+    // ── поиск по спискам (по вхождению фразы) ───────────────────────────────────
+    // Фраза живёт в сессии пользователя и применяется ДО постраничности. Индексы в
+    // callback'ах (/change<type> N, /hostsDelete N) считаются по отфильтрованному
+    // списку, поэтому фильтр применяется и там, где по индексу ищется элемент.
+
+    protected function listFilter(string $type): string
+    {
+        return trim((string) ($_SESSION['listSearch'][$type] ?? ''));
+    }
+
+    protected function listFilterSet(string $type, $text): void
+    {
+        if (!isset($_SESSION['listSearch']) || !is_array($_SESSION['listSearch'])) {
+            $_SESSION['listSearch'] = [];
+        }
+        $text = trim((string) $text);
+        if ($text === '') {
+            unset($_SESSION['listSearch'][$type]);
+        } else {
+            $_SESSION['listSearch'][$type] = $text;
+        }
+    }
+
+    // оставляем элементы, у которых фраза встречается в ключе и/или значении (без учёта регистра)
+    protected function listFilterApply(array $list, string $filter = '', bool $byKey = true, bool $byValue = false): array
+    {
+        if ($filter === '') {
+            return $list;
+        }
+        $out = [];
+        foreach ($list as $k => $v) {
+            $hit = ($byKey && mb_stripos((string) $k, $filter) !== false)
+                || ($byValue && is_scalar($v) && mb_stripos((string) $v, $filter) !== false);
+            if ($hit) {
+                $out[$k] = $v;
+            }
+        }
+        return $out;
+    }
+
+    // кнопки поиска: 🔍 <фраза> (найдено) и ✖ сброс
+    protected function listSearchRow(string $type, int $found): array
+    {
+        $filter = $this->listFilter($type);
+        $row    = [[
+            'text'          => $filter === ''
+                ? '🔍 ' . $this->i18n('search')
+                : '🔍 ' . htmlspecialchars($filter, ENT_QUOTES, 'UTF-8') . ' (' . $found . ')',
+            'callback_data' => "/listSearch $type",
+        ]];
+        if ($filter !== '') {
+            $row[] = [
+                'text'          => '✖ ' . $this->i18n('reset'),
+                'callback_data' => "/listSearchDel $type",
+            ];
+        }
+        return $row;
+    }
+
+    // поиск в списке: спрашиваем фразу через reply и запоминаем её в сессии
+    public function listSearch($type)
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} " . $this->i18n('enter search phrase'),
+            $this->input['message_id'],
+            reply: $this->i18n('enter search phrase'),
+        );
+        if (!empty($r['result']['message_id'])) {
+            $_SESSION['reply'][$r['result']['message_id']] = [
+                'start_message' => $this->input['message_id'],
+                'callback'      => 'listSearchDo',
+                'args'          => [$type],
+            ];
+        }
+    }
+
+    public function listSearchDo($text, $type)
+    {
+        $this->listFilterSet((string) $type, (string) $text);
+        $this->listScreen((string) $type, 0);
+    }
+
+    public function listSearchDel($type)
+    {
+        $this->listFilterSet((string) $type, '');
+        $this->listScreen((string) $type, 0);
+    }
+
+    // перерисовка экрана списка без побочных эффектов: backXtlsList дёргает pacUpdate,
+    // xrayUpdateRules и syncDeny — для поиска (только чтение) это лишнее
+    protected function listScreen($type, $page = 0)
+    {
+        switch ($type) {
+            case 'hosts':
+                $this->xtlshosts($page);
+                break;
+            case 'white':
+                $this->denyList($page, 1);
+                break;
+            case 'deny':
+                $this->denyList($page, 0);
+                break;
+            case 'tunpackage':
+                $this->tunpackage($page);
+                break;
+            case 'tunprocess':
+                $this->tunprocess($page);
+                break;
+            case 'blocklist':
+                $this->xtlsblock($page);
+                break;
+            case 'warplist':
+                $this->xtlswarp($page);
+                break;
+            case 'packagelist':
+                $this->xtlsapp($page);
+                break;
+            case 'processlist':
+                $this->xtlsprocess($page);
+                break;
+            case 'subnetlist':
+                $this->xtlssubnet($page);
+                break;
+            case 'rulessetlist':
+                $this->xtlsrulesset($page);
+                break;
+            case 'externaloutbounds':
+                $this->xtlsexternal($page);
+                break;
+            case 'includelist':
+                // этот список показывают два экрана (pacMenu и proxy list) — возвращаем туда, откуда искали
+                if (!empty($_SESSION['proxylistentry'])) {
+                    $this->xtlsproxy($page);
+                } else {
+                    $this->pacMenu($page);
+                }
+                break;
+        }
     }
 
     public function backXtlsList($type, $page = 0)
@@ -5011,21 +5167,25 @@ DNS-over-HTTPS with IP:
         return $this->i18n('all to') . ' ' . $this->listTargetName($route);
     }
 
-    // server routes: выкл -> warp -> внешние узлы -> выкл
-    public function nextWarpTarget($value, array $ext)
+    // server routes: выкл -> warp -> внешние узлы (id) -> выкл
+    public function nextWarpTarget($value, array $ids)
     {
         if (empty($value) || $value === 'default') {
             return 'warp';
         }
         if (true === $value || 'warp' === $value) {
-            return $ext[0] ?? false;
+            return $ids[0] ?? false;
         }
-        $i = array_search($value, $ext, true);
-        return $i === false ? false : ($ext[$i + 1] ?? false);
+        // старый формат (вся ссылка) приводим к id: иначе первое нажатие сбрасывало пункт в off
+        if (is_string($value) && !str_starts_with($value, 'ext:') && str_contains($value, '://')) {
+            $value = $this->extId($value);
+        }
+        $i = array_search($value, $ids, true);
+        return $i === false ? false : ($ids[$i + 1] ?? false);
     }
 
     // подпись статуса пункта server routes
-    public function warpTargetName($value): string
+    public function warpTargetName($value, ?array $byId = null): string
     {
         if (empty($value) || $value === 'default') {
             return $this->i18n('off');
@@ -5033,7 +5193,7 @@ DNS-over-HTTPS with IP:
         if (true === $value || 'warp' === $value) {
             return $this->i18n('via') . ' ' . $this->i18n('warp');
         }
-        return $this->i18n('via') . ' ' . $this->listTargetName((string) $value);
+        return $this->i18n('via') . ' ' . $this->listTargetName((string) $value, $byId);
     }
 
     // делит значения списка на домены и подсети
@@ -5089,7 +5249,9 @@ DNS-over-HTTPS with IP:
             $out = $this->hopOutbound($node, 'v2ray', 'ext' . ($i + 1));
             if (!empty($out['settings'])) {
                 $xr['outbounds'][] = $out;
-                $ext[$link]        = (string) $out['tag'];
+                // ключи карты: и ссылка (server routing хранит её), и id (списки хранят его)
+                $ext[$link]              = (string) $out['tag'];
+                $ext[$this->extId($link)] = (string) $out['tag'];
             }
         }
         // тег маршрута: warp или конкретный профиль (для rules/none пусто)
@@ -6734,13 +6896,17 @@ DNS-over-HTTPS with IP:
     public function xtlshosts($page = 0)
     {
         $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('hosts');
-        $hosts  = (array) ($this->getPacConf()['hosts'] ?? []);
+        // поиск по домену или ip: фильтруем до постраничности, индекс кнопки 🗑 считается
+        // по отфильтрованному списку (так же и в hostsDelete)
+        $filter = $this->listFilter('hosts');
+        $hosts  = $this->listFilterApply((array) ($this->getPacConf()['hosts'] ?? []), $filter, true, true);
         $data[] = [
             [
                 'text'          => $this->i18n('add'),
                 'callback_data' => '/hostsAdd',
             ],
         ];
+        $data[] = $this->listSearchRow('hosts', count($hosts));
         if (!empty($hosts)) {
             $all   = (int) ceil(count($hosts) / $this->limit);
             $page  = min($page, $all - 1);
@@ -6854,6 +7020,8 @@ DNS-over-HTTPS with IP:
         ksort($hosts);
         $pac['hosts'] = $hosts;
         $this->setPacConf($pac);
+        // сбрасываем поиск, чтобы новый host был виден сразу
+        $this->listFilterSet('hosts', '');
         $this->xtlshosts();
     }
 
@@ -6871,11 +7039,11 @@ DNS-over-HTTPS with IP:
     public function hostsDelete($i, $page = 0)
     {
         $pac   = $this->getPacConf();
-        $hosts = (array) ($pac['hosts'] ?? []);
+        // ключи берём у отфильтрованного списка: индекс пришёл из экрана со включённым поиском
+        $hosts = $this->listFilterApply((array) ($pac['hosts'] ?? []), $this->listFilter('hosts'), true, true);
         $keys  = array_keys($hosts);
         if (isset($keys[$i])) {
-            unset($hosts[$keys[$i]]);
-            $pac['hosts'] = $hosts;
+            unset($pac['hosts'][$keys[$i]]);
             $this->setPacConf($pac);
         }
         $this->xtlshosts($page);
@@ -6918,7 +7086,14 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/include $type",
             ],
         ];
-        $domains = $this->getPacConf()[$type] ?? [];
+        // поиск по вхождению фразы: фильтруем ДО постраничности, тогда индексы в кнопках
+        // (/change<type> N) совпадают с тем, что видит пользователь
+        $pacConf    = $this->getPacConf();
+        $filter     = $this->listFilter($type);
+        $domains    = $this->listFilterApply($pacConf[$type] ?? [], $filter);
+        // [id => ссылка] включённых внешних узлов: подпись пункта и пометка «узел пропал»
+        $extById    = $this->extProfilesById($pacConf);
+        $data[]     = $this->listSearchRow($type, count($domains));
         if (!empty($domains)) {
             $all     = (int) ceil(count($domains) / $this->limit);
             $page    = min($page, $all - 1);
@@ -6936,12 +7111,12 @@ DNS-over-HTTPS with IP:
                 }
                 // в этих списках пункт может ходить через выбранный внешний аутбаунд
                 if (is_string($v) && in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)) {
-                    $name = $this->i18n('via') . ' ' . $this->listTargetName($v) . ': ' . $name;
+                    $name = $this->i18n('via') . ' ' . $this->listTargetName($v, $extById) . ': ' . $name;
                 }
                 // server routes: у пункта свой outbound (выкл/как маршрут сервера/warp/профиль)
                 $state = $this->i18n($v ? 'on' : 'off');
                 if ($type === 'warplist') {
-                    $state = $this->warpTargetName($v);
+                    $state = $this->warpTargetName($v, $extById);
                 }
                 $data[] = [
                     [
@@ -6999,17 +7174,21 @@ DNS-over-HTTPS with IP:
     public function listPacChange($type, $action, $key, $page = 0)
     {
         $conf = $this->getPacConf();
+        // индекс в callback'е посчитан по отфильтрованному списку — фильтруем так же,
+        // иначе при активном поиске правка/удаление попадали в чужой элемент
+        $list = $this->listFilterApply((array) ($conf[$type] ?? []), $this->listFilter($type));
         $i = 0;
-        foreach ($conf[$type] as $k => $v) {
+        foreach ($list as $k => $v) {
             if ($key == $i) {
                 switch ($action) {
                     case 'change':
-                        // списки с маршрутизацией: off -> основной -> внешние узлы -> off
+                        // списки с маршрутизацией: off -> основной -> внешние узлы (id) -> off
+                        $ids = array_keys($this->extProfilesById($conf));
                         if ($type === 'warplist') {
-                            $conf[$type][$k] = $this->nextWarpTarget($v, $this->extProfiles($conf));
+                            $conf[$type][$k] = $this->nextWarpTarget($v, $ids);
                         } else {
                             $conf[$type][$k] = in_array($type, ['includelist', 'subnetlist', 'processlist', 'packagelist'], true)
-                                ? $this->nextListTarget($v, $this->extProfiles($conf))
+                                ? $this->nextListTarget($v, $ids)
                                 : !$v;
                         }
                         break;
@@ -8393,10 +8572,15 @@ DNS-over-HTTPS with IP:
     public function denyList($page = 0, $white = 0)
     {
         $text    = 'Menu -> IP -> ' . ($white ? 'ignore' : 'block') . 'list';
-        $domains = $this->getPacConf()[$white ? 'white' : 'deny'] ?: [];
+        $list    = $white ? 'white' : 'deny';
+        // поиск по вхождению фразы (ключи здесь числовые, поэтому ищем только по значениям)
+        $filter  = $this->listFilter($list);
+        $domains = $this->listFilterApply((array) ($this->getPacConf()[$list] ?: []), $filter, false, true);
         $all     = (int) ceil(count($domains) / $this->limit);
         $page    = min($page, $all - 1);
         $page    = $page < 0 ? $all - 1 : $page;
+
+        $data[] = $this->listSearchRow($list, count($domains));
 
         if (!empty($white)) {
             $data[] = [
@@ -10336,15 +10520,9 @@ DNS-over-HTTPS with IP:
         $text[] = "sing-box config: <pre><code>$si</code></pre>";
         $text[] = "mihomo config: <pre><code>$cl</code></pre>";
 
-        $profiles = $this->extProfiles($pac);
-        if (!empty($profiles)) {
-            $text[] = "\nexternal outbounds profiles:";
-            foreach ($profiles as $n => $link) {
-                $name   = htmlspecialchars($this->outboundName((array) $this->parseNode($link), $link, 'ext' . ($n + 1)), ENT_QUOTES, 'UTF-8');
-                $text[] = "<a href='$scheme://{$domain}/pac$hash?t=s&s={$c['id']}&e=" . ($n + 1) . "'>profile: $name</a>";
-            }
-        }
-
+        // ссылки на профили внешних аутбаундов (?e=N) отсюда убраны: адрес ведёт на подписку
+        // с подменённым основным outbound'ом, и было непонятно, что именно он отдаёт.
+        // Профили по-прежнему доступны из xray -> external outbounds.
         $text[]   = "sing-box windows: <a href='$scheme://{$domain}/pac$hash?t=si&r=w&s={$c['id']}'>windows service</a>";
         $st       = $this->getXrayStats();
         $download = $this->getBytes($st['users'][$i]['global']['download'] + $st['users'][$i]['session']['download']);
@@ -11430,7 +11608,10 @@ DNS-over-HTTPS with IP:
                 $extSel[]  = $tag;
             }
             $ext[] = $tag;
-            $this->extTags[$link] = $tag;
+            // ключи: и ссылка, и её id — в списках теперь хранится id, старые значения
+            // (вся ссылка) продолжают резолвиться по первому ключу
+            $this->extTags[$link]              = $tag;
+            $this->extTags[$this->extId($link)] = $tag;
         }
 
         $c = $this->stripPlaceholders($c, $mode);
@@ -11575,6 +11756,61 @@ DNS-over-HTTPS with IP:
         return $list;
     }
 
+    // стабильный короткий id внешнего узла: в списках храним его, а не всю ссылку.
+    // 8 hex от sha1 — 13 байт на пункт вместо 200-600 байт ссылки, коллизий на десятках
+    // узлов практически нет; id зависит только от самой ссылки, порядок/вкл-выкл не влияют
+    public function extId(string $link): string
+    {
+        return 'ext:' . substr(sha1($link), 0, 8);
+    }
+
+    // [id => ссылка] для включённых узлов (в том же порядке, что и extProfiles)
+    public function extProfilesById(array $pac): array
+    {
+        $map = [];
+        foreach ($this->extProfiles($pac) as $link) {
+            $map[$this->extId($link)] = $link;
+        }
+        return $map;
+    }
+
+    // ссылка узла для значения списка: новый формат ext:<hash> или старая «вся ссылка».
+    // пустая строка = узла нет (выключен, удалён или id неизвестен)
+    public function extLinkByTarget($value, ?array $byId = null): string
+    {
+        if (!is_string($value) || $value === '') {
+            return '';
+        }
+        if (str_starts_with($value, 'ext:')) {
+            $byId = $byId ?? $this->extProfilesById($this->getPacConf());
+            return (string) ($byId[$value] ?? '');
+        }
+        return str_contains($value, '://') ? $value : '';
+    }
+
+    // миграция списков со «всей ссылки» на id узла. Идемпотентна: после первого прогона
+    // ставит pac['extids'] и на этом всё. Значения, которые не являются ссылкой
+    // (true/false/'warp'), не трогает
+    public function migrateListTargets(): bool
+    {
+        $pac = $this->getPacConf();
+        if (!empty($pac['extids'])) {
+            return false;
+        }
+        $changed = 0;
+        foreach (['includelist', 'subnetlist', 'processlist', 'packagelist', 'warplist'] as $type) {
+            foreach ((array) ($pac[$type] ?? []) as $k => $v) {
+                if (is_string($v) && $v !== '' && $v !== 'warp' && !str_starts_with($v, 'ext:') && str_contains($v, '://')) {
+                    $pac[$type][$k] = $this->extId($v);
+                    $changed++;
+                }
+            }
+        }
+        $pac['extids'] = 1;
+        $this->setPacConf($pac);
+        return $changed > 0;
+    }
+
     // значения из списков, у которых выбран внешний узел: [kind => [value => tag]]
     public function listTargets(array $pac): array
     {
@@ -11595,25 +11831,42 @@ DNS-over-HTTPS with IP:
         return $t;
     }
 
-    // off -> основной outbound -> внешние узлы -> off
-    public function nextListTarget($value, array $ext)
+    // off -> основной outbound -> внешние узлы (id) -> off
+    public function nextListTarget($value, array $ids)
     {
         if (empty($value)) {
             return true;
         }
         if (!is_string($value)) {
-            return $ext[0] ?? false;
+            return $ids[0] ?? false;
         }
-        $i = array_search($value, $ext, true);
-        return $i === false ? false : ($ext[$i + 1] ?? false);
+        // старый формат (вся ссылка) -> id, иначе первое нажатие сбрасывало пункт в off
+        if (!str_starts_with($value, 'ext:') && str_contains($value, '://')) {
+            $value = $this->extId($value);
+        }
+        $i = array_search($value, $ids, true);
+        return $i === false ? false : ($ids[$i + 1] ?? false);
     }
 
-    public function listTargetName($value): string
+    // имя узла для значения списка: ext:<hash> (новый формат) или ссылка (старый)
+    public function listTargetName($value, ?array $byId = null): string
     {
         if (!is_string($value) || $value === '') {
             return '';
         }
-        return $this->outboundName((array) $this->parseNode($value), $value, 'ext');
+        $byId   = $byId ?? $this->extProfilesById($this->getPacConf());
+        $legacy = !str_starts_with($value, 'ext:');
+        $link   = $this->extLinkByTarget($value, $byId);
+        if ($link === '') {
+            // узел выключен или удалён: правила по этому пункту не создаются
+            return '⚠ ' . $this->i18n('outbound missing');
+        }
+        $name = $this->outboundName((array) $this->parseNode($link), $link, 'ext');
+        // старый формат хранит ссылку целиком — проверяем, что узел ещё включён
+        if ($legacy && !in_array($link, $byId, true)) {
+            return $name . ' ⚠ ' . $this->i18n('outbound off');
+        }
+        return $name;
     }
 
     // xray: домены/подсети с выбранным узлом уезжают в отдельные правила

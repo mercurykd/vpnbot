@@ -53,6 +53,26 @@ $i = [
         'en' => 'add',
         'ru' => 'добавить',
     ],
+    'search'               => [
+        'en' => 'search',
+        'ru' => 'поиск',
+    ],
+    'reset'                => [
+        'en' => 'reset',
+        'ru' => 'сброс',
+    ],
+    'enter search phrase'  => [
+        'en' => 'enter search phrase',
+        'ru' => 'введите фразу для поиска',
+    ],
+    'outbound off'         => [
+        'en' => 'outbound off',
+        'ru' => 'аутбаунд выключен',
+    ],
+    'outbound missing'     => [
+        'en' => 'outbound missing',
+        'ru' => 'аутбаунд удалён',
+    ],
     'donate'               => [
         'en' => 'donate',
         'ru' => 'донат',
