@@ -3381,43 +3381,122 @@ class Bot
         $this->pinAdmin($conf['pinbackup']);
     }
 
+    // версия из шапки changelog: «08.12.2026 v2.31.4» -> «2.31.4» (после номера может быть
+    // текст — у 2.31 там предупреждение «ВНИМАНИЕ!!! …», поэтому $ в шаблоне не ставим)
+    protected function versionHeader(string $text): string
+    {
+        foreach (preg_split('~\R~', $text) as $line) {
+            if (preg_match('~^\s*\d{2}\.\d{2}\.\d{4}\s+v?([0-9]+(?:\.[0-9]+)*)\b~', $line, $m)) {
+                return $m[1];
+            }
+        }
+        return '';
+    }
+
+    // ветка для сравнения с апстримом: detached HEAD («обновился ручками на тег») не годится
+    // для raw-ссылки — тогда берём ветку, на которую переключает встроенный апдейт
+    protected function updateBranch(): string
+    {
+        $b = trim((string) exec('git -C / rev-parse --abbrev-ref HEAD'));
+        if ($b !== '' && $b !== 'HEAD') {
+            return $b;
+        }
+        $b = trim((string) @file_get_contents('/update/branch'));
+        return $b !== '' ? $b : 'dev';
+    }
+
+    // changelog удалённой ветки (curl с таймаутами: file_get_contents висел на весь socket timeout)
+    protected function remoteVersion(string $branch): string
+    {
+        $ch = curl_init();
+        curl_setopt_array($ch, [
+            CURLOPT_URL            => 'https://raw.githubusercontent.com/mercurykd/vpnbot/' . rawurlencode($branch) . '/version',
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_TIMEOUT        => 8,
+        ]);
+        $r = curl_exec($ch);
+        curl_close($ch);
+        return is_string($r) ? $r : '';
+    }
+
+    // блоки changelog, которых нет в локальной версии (всё выше текущей), максимум 10 строк
+    protected function versionDiff(string $remote, string $current): array
+    {
+        if ($current === '' || $remote === '') {
+            return [];
+        }
+        $out = [];
+        foreach (preg_split('~\R~', $remote) as $line) {
+            if ($this->versionHeader($line) === $current) {
+                return $out;
+            }
+            if (trim($line) !== '') {
+                $out[] = $line;
+            }
+            if (count($out) >= 10) {
+                return $out;
+            }
+        }
+        // своей версии в удалённом файле нет (другая ветка / свой changelog) — показываем номер
+        return ['new version: ' . $this->versionHeader($remote)];
+    }
+
     public function checkVersion()
     {
         try {
             require __DIR__ . '/config.php';
-            if (!empty($c['admin']) && (empty($this->time) || ((time() - $this->time) > 3600))) {
-                $this->time = time();
-                $current    = file_get_contents('/version');
-                $b          = exec('git -C / rev-parse --abbrev-ref HEAD');
-                $last       = file_get_contents("https://raw.githubusercontent.com/mercurykd/vpnbot/$b/version");
-                if (!empty($last) && $last != $this->last && $last != $current) {
-                    $this->last = $last;
-                    $diff       = array_slice(explode("\n", $last), 0, count(explode("\n", $last)) - count(explode("\n", $current)));
-                    $diff       = array_slice($diff, 0, 10);
-                    if (!empty($diff)) {
-                        exec('git -C / fetch');
-                        foreach ($c['admin'] as $k => $v) {
-                            $this->send($v, implode("\n", $diff), 0, [
-                                [
-                                    [
-                                        'text'    => 'changelog',
-                                        'web_app' => ['url' => "https://raw.githubusercontent.com/mercurykd/vpnbot/$b/version"],
-                                    ],
-                                    [
-                                        'text'          => $this->i18n('update bot'),
-                                        'callback_data' => "/applyupdatebot",
-                                    ],
-                                ]
-                            ]);
-                        }
-                        if ($this->getPacConf()['autoupdate']) {
-                            $this->input['chat'] = $this->input['from'] = $c['admin'][0];
-                            $this->applyupdatebot();
-                        }
-                    }
-                }
+            if (empty($c['admin']) || (!empty($this->time) && (time() - $this->time) <= 3600)) {
+                return;
             }
-        } catch (Exception $e) {
+            $this->time = time();
+            $current    = $this->versionHeader((string) @file_get_contents('/version'));
+            if ($current === '') {
+                return;
+            }
+            $remote = $this->remoteVersion($this->updateBranch());
+            $last   = $this->versionHeader($remote);
+            $pac    = $this->getPacConf();
+            // уведомляем только если удалённая версия СТРОГО новее. Раньше сравнивалось
+            // содержимое файла целиком, а «diff» считался как разница числа строк —
+            // при локальном changelog'е длиннее удалённого (свои строки, ветка отстала,
+            // чекаут тега) array_slice получал отрицательную длину и бот присылал
+            // «есть обновление» со всем changelog сразу после ручного обновления
+            if ($last === '' || !version_compare($last, $current, '>')) {
+                if (!empty($pac['updversion'])) {
+                    $this->patchPacConf(['updversion' => null]);
+                }
+                return;
+            }
+            // та же версия уже показывалась (в т.ч. до рестарта) — не повторяем
+            if (($pac['updversion'] ?? '') === $last) {
+                return;
+            }
+            $this->patchPacConf(['updversion' => $last]);
+            $diff = $this->versionDiff($remote, $current) ?: ['new version: ' . $last];
+            exec('timeout 20 git -C / fetch 2>/dev/null');
+            foreach ($c['admin'] as $k => $v) {
+                // changelog может содержать < > (например «<узел>») — при parse_mode HTML
+                // такое сообщение telegram отклоняет целиком
+                $this->send($v, htmlspecialchars(implode("\n", $diff), ENT_QUOTES, 'UTF-8'), 0, [
+                    [
+                        [
+                            'text'    => 'changelog',
+                            'web_app' => ['url' => "https://raw.githubusercontent.com/mercurykd/vpnbot/" . rawurlencode($this->updateBranch()) . "/version"],
+                        ],
+                        [
+                            'text'          => $this->i18n('update bot'),
+                            'callback_data' => "/applyupdatebot",
+                        ],
+                    ]
+                ]);
+            }
+            if (!empty($pac['autoupdate'])) {
+                $this->input['chat'] = $this->input['from'] = $c['admin'][0];
+                $this->applyupdatebot();
+            }
+        } catch (Throwable $e) {
+            error_log('checkVersion: ' . $e->getMessage());
         }
     }
 
@@ -7651,7 +7730,10 @@ DNS-over-HTTPS with IP:
         $hash   = $this->getHashBot();
         $main   = [];
         if ($type == false) {
-            $update = exec('git -C / rev-list --count HEAD..@{u}');
+            // наличие обновления берём из того же источника, что и уведомление (checkVersion
+            // пишет номер версии в pac) — rev-list HEAD..@{u} показывал устаревшее состояние
+            // и молчал на detached HEAD/без upstream
+            $update = (string) ($conf['updversion'] ?? '');
             $branch = exec('git -C / rev-parse --abbrev-ref HEAD');
             $backup = array_filter(explode('/', $conf['backup'] ?? ''));
             if (!empty($backup)) {
@@ -7662,7 +7744,7 @@ DNS-over-HTTPS with IP:
                 }
             }
             $cron   = $this->dontshowcron ? '' : $this->i18n($this->dockerExecOut("pgrep -f '[c]ron.php'", 'service') ? 'on' : 'off') . ' cron';
-            $main[] = 'v' . getenv('VER') . " $branch" . ($update ? ' (have updates)' : '');
+            $main[] = 'v' . getenv('VER') . " $branch" . ($update !== '' ? " (have updates: $update)" : '');
             $metrics = $this->metricsBlock();
             if (!empty($metrics)) {
                 $main[] = "<code>$metrics</code>";
@@ -13290,6 +13372,8 @@ DNS-over-HTTPS with IP:
 
     public function applyupdatebot()
     {
+        // снимаем метку «есть обновление»: меню не должно показывать её после апдейта
+        $this->patchPacConf(['updversion' => null]);
         $this->pinBackup($this->update);
         $this->sendDraft($this->input['from'], 1, 'update...');
         file_put_contents('/update/reload_message', "{$this->input['from']}:" . (int) ($this->input['message_id'] ?? 0));
