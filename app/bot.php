@@ -53,7 +53,7 @@ class Bot
         $this->language = ($this->getPacConf()['language'] ?? '') ?: 'en';
         $this->dns      = '1.1.1.1, 8.8.8.8';
         $this->mtu      = 1350;
-        $this->limit    = ($this->getPacConf()['limitpage'] ?? 0) ?: 5;
+        $this->limit    = $this->paginateLimit();
         $this->adguard  = '/config/AdGuardHome.yaml';
         $this->update   = '/update/json';
         $this->hwid     = '/config/hwid.json';
@@ -78,6 +78,16 @@ class Bot
             'dnstt' => '53/udp',
             'turn'  => '56000/udp',
         ];
+    }
+
+    // лимит строк на страницу (Settings -> pagination). Читается на каждом апдейте:
+    // в long-polling процессе объект живёт между апдейтами, и значение, прочитанное
+    // один раз в конструкторе, применялось только после рестарта контейнера.
+    // 100 кнопок в клавиатуре — предел телеграма, поэтому больше 25 смысла нет.
+    public function paginateLimit(?array $pac = null): int
+    {
+        $pac = $pac ?? $this->getPacConf();
+        return max(1, min(25, (int) ($pac['limitpage'] ?? 0) ?: 5));
     }
 
     public function input($data = false)
@@ -107,6 +117,12 @@ class Bot
             'new_member_id'     => $input['my_chat_member']['new_chat_member']['user']['id'] ?? false,
             'new_member_status' => $input['my_chat_member']['new_chat_member']['status'] ?? false,
         ];
+        // язык и пагинацию перечитываем на каждом апдейте: в long-polling (init.php ->
+        // polling) объект не пересоздаётся, и значение из конструктора «залипало» —
+        // смена pagination применялась только после рестарта контейнера
+        $pac            = $this->getPacConf();
+        $this->language = ($pac['language'] ?? '') ?: 'en';
+        $this->limit    = $this->paginateLimit($pac);
         $this->auth();
         if ($this->admin) {
             $this->session();
@@ -3702,7 +3718,7 @@ class Bot
             $out[] = "end import";
             $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $out));
             $this->language = ($this->getPacConf()['language'] ?? '') ?: 'en';
-            $this->limit    = ($this->getPacConf()['limitpage'] ?? 0) ?: 5;
+            $this->limit    = $this->paginateLimit();
             if (empty($file)) {
                 sleep(3);
                 $this->menu();
@@ -4578,10 +4594,14 @@ class Bot
         ];
     }
 
-    public function setPage($text) {
+    public function setPage($text)
+    {
+        // применяем сразу: меню настроек рисуется после записи, а лимит хранится в объекте
+        $limit = max(1, min(25, (int) $text ?: 5));
         $c = $this->getPacConf();
-        $c['limitpage'] = (int) $text;
+        $c['limitpage'] = $limit;
         $this->setPacConf($c);
+        $this->limit = $limit;
         $this->menu('config');
     }
 
@@ -5347,7 +5367,20 @@ DNS-over-HTTPS with IP:
                 ]],
             ];
         }
-        $clients = $this->getClients($page, $this->limit, $instance);
+        // клиенты и таблица пиров листаются ОДНИМ счётчиком страниц: раньше навигацию
+        // рисовал только список конфигов (getClients), поэтому при малом числе клиентов
+        // вторая страница пиров была недоступна, а при большем числе страниц у клиентов
+        // таблица пиров «залипала» на первой странице
+        $limit = max(1, (int) $this->limit);
+        $pages = max(1, (int) ceil(max(count($this->readClients($instance)), count($conf['peers'] ?? [])) / $limit));
+        if ($page == -2) {
+            // -2 = последняя страница (после добавления/удаления)
+            $page = $pages - 1;
+        } elseif ($page >= 0) {
+            // -1 оставляем как «всё без постраничности»
+            $page = min($page, $pages - 1);
+        }
+        $clients = $this->getClients($page, $instance);
         $bt      = $c[$key . 'blocktorrent'] ?? false;
         $ex      = $c[$key . 'exchange'] ?? false;
         $dns     = $c[$key . 'dns'] ?? false;
@@ -5444,10 +5477,9 @@ DNS-over-HTTPS with IP:
             $data = array_merge($data, $clients);
         }
         if (!empty($conf['peers'])) {
-            $all     = (int) ceil(count($conf['peers']) / $this->limit);
-            $page    = min($page, $all - 1);
-            $page    = $page == -2 ? $all - 1 : $page;
-            $conf['peers'] = array_slice($conf['peers'], $page * $this->limit, $this->limit, true);
+            if ($page >= 0) {
+                $conf['peers'] = array_slice($conf['peers'], $page * $limit, $limit, true);
+            }
             foreach ($conf['peers'] as $k => $v) {
                 if (!empty($v['# PublicKey'])) {
                     $conf['peers'][$k]['online'] = 'off';
@@ -5487,6 +5519,22 @@ DNS-over-HTTPS with IP:
             }
         }
         $text = "Menu -> " . $this->getTitleWG() . "\n\n<code>" . implode(PHP_EOL, $text ?: []) . '</code>';
+        if ($pages > 1 && $page >= 0) {
+            $data[] = [
+                [
+                    'text'          => '<<',
+                    'callback_data' => "/menu wg " . ($page - 1 >= 0 ? $page - 1 : $pages - 1),
+                ],
+                [
+                    'text'          => ($page + 1) . '/' . $pages,
+                    'callback_data' => "/menu wg $page",
+                ],
+                [
+                    'text'          => '>>',
+                    'callback_data' => "/menu wg " . ($page < $pages - 1 ? $page + 1 : 0),
+                ],
+            ];
+        }
         $data[] = [
             [
                 'text'          =>  $this->i18n('update status'),
@@ -6095,15 +6143,19 @@ DNS-over-HTTPS with IP:
         );
     }
 
-    public function getClients(int $page, int $count = 5, ?int $instance = null)
+    // конфиги клиентов на страницу $page (-1 — всё без порезки). Навигацию рисует
+    // вызывающий экран: в статусе wg одним счётчиком листаются и конфиги, и таблица пиров.
+    public function getClients(int $page, ?int $instance = null): array
     {
-        $count   = $this->limit;
+        $limit   = max(1, (int) $this->limit);
         $clients = $this->readClients($instance);
+        if (empty($clients)) {
+            return [];
+        }
+        if ($page >= 0) {
+            $clients = array_slice($clients, $page * $limit, $limit, true);
+        }
         if (!empty($clients)) {
-            $all     = (int) ceil(count($clients) / $count);
-            $page    = min($page, $all - 1);
-            $page    = $page == -2 ? $all - 1 : $page;
-            $clients = $page != -1 ? array_slice($clients, $page * $count, $count, true) : $clients;
             $c = $this->getXray();
             foreach ($clients as $k => $v) {
                 $vless = false;
@@ -6124,24 +6176,8 @@ DNS-over-HTTPS with IP:
                     ],
                 ];
             }
-            if ($page != -1 && $all > 1) {
-                $data[] = [
-                    [
-                        'text'          => '<<',
-                        'callback_data' => "/menu wg " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
-                    ],
-                    [
-                        'text'          => $page + 1,
-                        'callback_data' => "/menu wg $page",
-                    ],
-                    [
-                        'text'          => '>>',
-                        'callback_data' => "/menu wg " . ($page < $all - 1 ? $page + 1 : 0),
-                    ]
-                ];
-            }
         }
-        return $data;
+        return $data ?? [];
     }
 
     public function sizeFormat($bytes)
@@ -13121,7 +13157,7 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/menu lang",
             ],
             [
-                'text'          => "{$this->i18n('page')}: " . (($conf['limitpage'] ?? 0) ?: 5),
+                'text'          => "{$this->i18n('page')}: " . $this->limit,
                 'callback_data' => "/enterPage",
             ],
         ];
