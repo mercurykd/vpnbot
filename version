@@ -1,3 +1,32 @@
+08.12.2026 v2.31 ВНИМАНИЕ!!! Не обновляйтесь без доступа к серверу, проверьте наличие свободного места, возможно понадобиться ручной рестарт. Не забывайте делать бэкап.
+- образы стали заметно легче: wg 543→70, php 875→268, call 247→138, tg 163→48, ss 136→72, xr 87→74, hy 60→49 МБ (multi-stage, без PyQt5/joiner'ов, статический telemt на alpine, без лишних бинарей/git)
+- turn (vk-turn-proxy): мост через TURN VK — свой udp-порт, ссылка/.conf/QR на устройство
+- turn: одна общая VK-ссылка на весь сервер (у устройства может быть своя — она перебивает общую), сброс ссылки в один клик
+- ports: смена порта применяется сразу — пересоздаётся только нужный контейнер, без restart всего проекта (откат на прежний порт при ошибке)
+- xray (сервер): server routing — всё в warp / всё в внешний outbound / по списку (server routes: выкл = напрямую, via warp/профиль = через него) / ничего (напрямую)
+- mtproto: меню сразу показывает новый ключ и реальный статус telemt (бот ждёт подъём процесса), «0» действительно выключает mtproto
+- adguard: маршруты к подсетям клиентов ставятся по статическим IP (не зависят от порядка старта контейнеров) — wg/oc-клиенты снова видны в AdGuard по своему IP; в контейнер oc добавлены ip_forward и MSS clamp
+- mihomo ruleset: правило из rulessetlist попадает в шаблон своего outbound'а (имя не капсится), формат outbound:time:URL больше не ломает URL, block → REJECT, мусорные записи не роняют шаблон
+- vless stats: сброс обнуляет и счётчики в самом ядре, иначе следующий опрос снова писал уже учтённое и итог рос вдвое быстрее реального трафика
+- vless stats: чтение одним statsquery вместо 2+2N docker exec, запись под flock (крон и меню больше не перетирают друг друга), автосброс раз в месяц (reset monthly)
+- call (whitelist-bypass): creator'ы на VPS или режим «внешний creator», join-ссылка/QR, cookies
+- checks: проверка доступности сервисов с VPS (youtube, yt cdn, gemini, openai, chatgpt, netflix, telegram + geo/colo)
+- telemt: статистика из локального API 9091 (health/соединения/трафик по пользователям)
+- telemt вместо MTProxy: classic/secure/tls + WEB-листенер, /tgweb через nginx, adtag
+- warp: генератор отдельного конфига (свой аккаунт + amnezia I1), меню ключа, статус, меньше памяти
+- wg: прямой выход по умолчанию, прежняя схема через xray — флагом wg_via_xr
+- внешние outbound'ы: vless/wireguard/amnezia ссылки и .conf/JSON, цепочка dialer
+- роутинг по спискам: domains/subnet/process/package → выбранный outbound
+- hosts: свой список + инъекция в xray/sing-box/clash
+- awg-транспорт для vless (mihomo), xhttp-vless, tun exclude/include
+- amnezia: показ obf-ключей, диагностика amneziaCheck, поля awg 1.x/2.0
+- sing-box: конфиг под 1.12+/1.13+ (endpoints для wg, новый формат DNS)
+- ocserv 1.6.1 (meson), naive обновлён, wireguard image 1.7
+- nginx: worker_connections 8192, worker_rlimit_nofile, multi_accept, ulimits 65535 всем контейнерам
+- telegram api: обратный прокси /tg/ в nginx, webhook → polling
+- бот: смена портов сервисов из меню, консольные команды (mtproto link, checks, turn, call), backup/restore
+- фиксы: wg-in inbound, unitd, import, null-значения, tproxy, docker exec вместо ssh
+- фикс sing-box: в xmux для xhttp убран max_connections (нельзя вместе с max_concurrency — ядро отказывалось грузить конфиг), c_max_reuse_times 0 = без лимита
 27.03.2026 v2.30
 - возможность понижать амнезию до 1
 10.03.2026 v2.29
