@@ -12216,36 +12216,63 @@ DNS-over-HTTPS with IP:
         ];
     }
 
+    // ключ rulessetlist: outbound[:behavior]:time:URL (behavior нужен mihomo, по умолчанию domain)
+    public function parseRuleSetKey(string $key): array
+    {
+        if (!preg_match('~^([^:]+):(?:([^:]+):)?(\d+):(https?://.+)$~', $key, $m)) {
+            return [];
+        }
+        return [
+            'type'     => $m[1],
+            'behavior' => $m[2] !== '' ? $m[2] : 'domain',
+            'time'     => (int) $m[3],
+            'url'      => $m[4],
+        ];
+    }
+
+    // цель в rules: служебные (direct/reject/block/proxy) — капсом, свой аутбаунд — как назван
+    public function ruleSetTarget(string $type): string
+    {
+        switch (strtolower($type)) {
+            case 'block':
+            case 'reject':
+            case 'reject-drop':
+                return 'REJECT';
+            case 'direct':
+                return 'DIRECT';
+            case 'proxy':
+                return 'PROXY';
+        }
+        return $type;
+    }
+
     public function addClashRuleSet($c)
     {
         $p = $this->getPacConf();
         if (!empty($p['rulessetlist']) && $c['add-rule-providers']) {
             foreach ($p['rulessetlist'] as $k => $v) {
-                if (!empty($v)) {
-                    [$type, $behavior, $time, $url] = explode(':', $k, 4);
-                    if (preg_match('~\.(mrs|yaml|yml)$~', $url, $m)) {
-                        $c['rule-providers'][$url] = [
-                            'type'     => 'http',
-                            'url'      => $url,
-                            'interval' => (int) $time,
-                            'behavior' => $behavior,
-                            'format'   => $m[1],
-                        ];
-                        switch ($type) {
-                            case 'reject':
-                            case 'REJECT':
-                                array_unshift($c['rules'], [
-                                    'RULE-SET', $url, strtoupper($type)
-                                ]);
-                                break;
-
-                            default:
-                                array_splice($c['rules'], count($c['rules']) - 1, 0, [[
-                                    'RULE-SET', $url, strtoupper($type)
-                                ]]);
-                                break;
-                        }
-                    }
+                if (empty($v)) {
+                    continue;
+                }
+                $set = $this->parseRuleSetKey((string) $k);
+                if (empty($set) || !preg_match('~\.(mrs|yaml|yml)$~', $set['url'], $m)) {
+                    continue;
+                }
+                $url    = $set['url'];
+                $target = $this->ruleSetTarget($set['type']);
+                $c['rule-providers'][$url] = [
+                    'type'     => 'http',
+                    'url'      => $url,
+                    'interval' => $set['time'],
+                    'behavior' => $set['behavior'],
+                    'format'   => $m[1],
+                ];
+                if ($target === 'REJECT') {
+                    // блокирующие наборы ставим первыми
+                    array_unshift($c['rules'], ['RULE-SET', $url, $target]);
+                } else {
+                    // остальные — перед MATCH
+                    array_splice($c['rules'], count($c['rules']) - 1, 0, [['RULE-SET', $url, $target]]);
                 }
             }
         }
@@ -12329,20 +12356,22 @@ DNS-over-HTTPS with IP:
             $p = $this->getPacConf();
             if (!empty($p['rulessetlist'])) {
                 foreach ($p['rulessetlist'] as $k => $v) {
-                    if (!empty($v)) {
-                        [$type, $time, $url] = explode(':', $k, 3);
-                        if (preg_match('~\.srs$~', $url) && !empty($route['rules'][$t[$type]])) {
-                            $route['rule_set'][] = [
-                                "tag"             => $k,
-                                "type"            => "remote",
-                                "format"          => "binary",
-                                "url"             => $url,
-                                "download_detour" => "direct",
-                                "update_interval" => $time
-                            ];
-                            $route['rules'][$t[$type]]['rule_set'][] = $k;
-                        }
+                    if (empty($v)) {
+                        continue;
                     }
+                    $set = $this->parseRuleSetKey((string) $k);
+                    if (empty($set) || !preg_match('~\.srs$~', $set['url']) || empty($route['rules'][$t[$set['type']]])) {
+                        continue;
+                    }
+                    $route['rule_set'][] = [
+                        "tag"             => $k,
+                        "type"            => "remote",
+                        "format"          => "binary",
+                        "url"             => $set['url'],
+                        "download_detour" => "direct",
+                        "update_interval" => $set['time'],
+                    ];
+                    $route['rules'][$t[$set['type']]]['rule_set'][] = $k;
                 }
             }
             foreach ($route['rules'] as $k => $v) {
