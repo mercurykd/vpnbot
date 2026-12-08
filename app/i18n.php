@@ -470,12 +470,8 @@ $i = [
         'ru' => 'ничего (напрямую)',
     ],
     'warp list note'  => [
-        'en' => 'server routes: a resource goes to its own outbound. off = the item takes no part in the rules; as server routing = goes with the mode above; via warp / via profile = forced to that node. Tap an item to switch.',
-        'ru' => 'маршруты сервера: ресурс идёт через свой outbound. выкл = пункт вообще не участвует в правилах; как маршрут сервера = идёт по режиму выше; via warp / via профиль = принудительно туда. клик по пункту переключает.',
-    ],
-    'as server routing'  => [
-        'en' => 'as server routing',
-        'ru' => 'как маршрут сервера',
+        'en' => 'server routes: works in rules mode only. off — the resource goes directly, via warp / via profile — forced through that node. Tap an item to switch.',
+        'ru' => 'маршруты сервера: работают только в режиме «по списку». выкл — ресурс пойдёт напрямую, via warp / via профиль — принудительно через него. клик по пункту переключает.',
     ],
     'hosts'  => [
         'en' => 'hosts',

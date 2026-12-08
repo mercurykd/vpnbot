@@ -4991,13 +4991,10 @@ DNS-over-HTTPS with IP:
         return $this->i18n('all to') . ' ' . $this->listTargetName($route);
     }
 
-    // server routes: выкл (напрямую) -> как маршрут сервера -> warp -> внешние узлы -> выкл
+    // server routes: выкл -> warp -> внешние узлы -> выкл
     public function nextWarpTarget($value, array $ext)
     {
-        if (empty($value)) {
-            return 'default';
-        }
-        if ($value === 'default') {
+        if (empty($value) || $value === 'default') {
             return 'warp';
         }
         if (true === $value || 'warp' === $value) {
@@ -5010,10 +5007,7 @@ DNS-over-HTTPS with IP:
     // подпись статуса пункта server routes
     public function warpTargetName($value): string
     {
-        if ($value === 'default') {
-            return $this->i18n('as server routing');
-        }
-        if (empty($value)) {
+        if (empty($value) || $value === 'default') {
             return $this->i18n('off');
         }
         if (true === $value || 'warp' === $value) {
@@ -5129,11 +5123,12 @@ DNS-over-HTTPS with IP:
                 ];
             }
         }
-        // server routes: пункт со своим outbound; выкл и «как маршрут сервера» правил не создают
-        if ($route !== 'none') {
+        // server routes: список действует только в режиме «по списку»;
+        // выключенный пункт правила не создаёт (уйдёт напрямую), с outbound'ом — через него
+        if ($route === 'rules') {
             $groups = [];
             foreach ((array) ($c['warplist'] ?? []) as $value => $target) {
-                if ($target === 'default' || empty($target)) {
+                if (empty($target) || $target === 'default') {
                     continue;
                 }
                 $to = (true === $target || 'warp' === $target) ? 'warp' : ($ext[(string) $target] ?? '');
