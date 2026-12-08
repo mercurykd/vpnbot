@@ -11876,9 +11876,12 @@ DNS-over-HTTPS with IP:
                             "mode" => "packet-up",
                             "path" => "/ws$hash",  // ← путь WS + hash
                             "xmux" => [
+                                // sing-box: max_connections нельзя задавать вместе с max_concurrency
+                                // (ядро отказывается грузить конфиг), поэтому ограничиваем только
+                                // число потоков на соединение. c_max_reuse_times 0 = без лимита,
+                                // как cMaxReuseTimes:0 в xray-шаблоне выше.
                                 "max_concurrency"   => "16-32",
-                                "max_connections"   => "0-1",
-                                "c_max_reuse_times" => "0-1",
+                                "c_max_reuse_times" => "0",
                                 "h_max_request_times" => "600-900",
                                 "h_max_reusable_secs" => "1800-3000",
                                 "h_keep_alive_period" => 60
