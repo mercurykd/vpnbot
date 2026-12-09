@@ -73,6 +73,10 @@ $i = [
         'en' => 'outbound missing',
         'ru' => 'аутбаунд удалён',
     ],
+    'server load'          => [
+        'en' => 'server load',
+        'ru' => 'нагрузка на сервер',
+    ],
     'donate'               => [
         'en' => 'donate',
         'ru' => 'донат',

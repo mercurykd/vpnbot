@@ -186,9 +186,13 @@ class Bot
     public function action()
     {
         switch (true) {
+            // запуск бота в чате: сначала виджет нагрузки (его дальше обновляет cron), затем меню
+            case preg_match('~^/start$~', $this->input['message'], $m):
+                $this->sendMetricsWidget();
+                $this->menu();
+                break;
             // смена айпи сервера
             case preg_match('~^/menu$~', $this->input['message'], $m):
-            case preg_match('~^/start$~', $this->input['message'], $m):
             case preg_match('~^/menu$~', $this->input['callback'], $m):
             case preg_match('~^/menu (?P<type>addpeer) (?P<arg>(?:-)?\d+)$~', $this->input['callback'], $m):
             case preg_match('~^/menu (?P<type>wg) (?P<arg>(?:-)?\d+)$~', $this->input['callback'], $m):
@@ -3105,6 +3109,8 @@ class Bot
             $this->checkCert();
             $this->autoAnalyzeLogs();
             $this->xrayStatsUser();
+            // виджет нагрузки: html ушёл при старте, здесь обновляем только состояние (раз в 10 с)
+            $this->updateMetricsWidget();
             sleep($period);
         }
     }
@@ -4254,6 +4260,9 @@ class Bot
         require __DIR__ . '/config.php';
         $p  = $this->getPacConf();
         $ip = getenv('IP');
+        // виджет нагрузки уходит первым: сообщение "start IP" ниже станет меню, и виджет
+        // окажется над ним (в самом меню блока метрик больше нет)
+        $this->sendMetricsWidget();
         $r  = $this->send($c['admin'][0], "start $ip");
 
         $this->input['chat']        = $c['admin'][0];
@@ -7723,6 +7732,117 @@ DNS-over-HTTPS with IP:
         return implode("\n", array_map('rtrim', explode("\n", $text)));
     }
 
+    // ---- виджет нагрузки (Telegram HTML widgets, Bot API 10.4) ----
+    // html виджета фиксируется при отправке и не меняется; cron меняет только состояние
+    // (chat_data), по нему скрипт внутри виджета перерисовывает значения
+
+    public function metricsWidgetHtml(): string
+    {
+        static $html = null;
+        // пустой файл не кэшируем: на первом запуске app/widgets мог ещё не приехать
+        if ($html === null || $html === '') {
+            $html = (string) @file_get_contents(__DIR__ . '/widgets/metrics.html');
+        }
+        return $html;
+    }
+
+    // состояние виджета: chat_data ограничен 1024 байтами
+    public function metricsWidgetState(array $m): string
+    {
+        return (string) json_encode([
+            'ts'   => (int) ($m['ts'] ?? time()),
+            'cpu'  => (int) ($m['cpu'] ?? 0),
+            'ram'  => (int) ($m['ram'] ?? 0),
+            'disk' => (int) ($m['disk'] ?? 0),
+            'io'   => (float) ($m['io'] ?? 0),
+            'util' => (int) ($m['ioUtil'] ?? 0),
+            'load' => (float) ($m['load'] ?? 0),
+            'mu'   => $this->sizeHuman((float) ($m['ramUsed'] ?? 0)),
+            'mt'   => $this->sizeHuman((float) ($m['ramTotal'] ?? 0)),
+            'df'   => $this->sizeHuman((float) ($m['diskFree'] ?? 0)),
+            'crit' => [
+                'cpu'  => !empty($m['crit']['cpu']),
+                'ram'  => !empty($m['crit']['ram']),
+                'disk' => !empty($m['crit']['disk']),
+                'io'   => !empty($m['crit']['io']),
+            ],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    // отправка виджета в чат админа: id сообщения храним в pac, чтобы cron его обновлял
+    public function sendMetricsWidget(): bool
+    {
+        $conf = $this->getPacConf();
+        // локальный bot api может не знать sendWidget (виджеты появились в Bot API 10.4):
+        // после неудачи не долбим api каждые 10 с
+        if (!empty($conf['widget_metrics_fail']) && time() - (int) $conf['widget_metrics_fail'] < 3600) {
+            return false;
+        }
+        $html = $this->metricsWidgetHtml();
+        if ($html === '') {
+            return false;
+        }
+        require __DIR__ . '/config.php';
+        $chat = (int) ($c['admin'][0] ?? 0);
+        if ($chat === 0) {
+            return false;
+        }
+        // прошлый виджет удаляем: иначе в чате остаётся блок с замершими значениями
+        if (!empty($conf['widget_metrics'])) {
+            $this->delete($chat, (int) $conf['widget_metrics']);
+            $this->patchPacConf(['widget_metrics' => null]);
+        }
+        $m = $this->serverMetrics(0);
+        // нечего показывать (нет /proc, не смогли посчитать) — как и metricsBlock(), виджет не шлём
+        if (empty($m['ramTotal']) && empty($m['diskTotal']) && empty($m['cpu'])) {
+            return false;
+        }
+        $r  = $this->sendWidget($chat, $html, $this->i18n('server load'), $this->metricsWidgetState($m));
+        $id = (int) ($r['result']['message_id'] ?? 0);
+        if ($id > 0) {
+            $this->patchPacConf(['widget_metrics' => $id, 'widget_metrics_fail' => null]);
+            return true;
+        }
+        $this->patchPacConf(['widget_metrics_fail' => time()]);
+        return false;
+    }
+
+    // вызов из крона (раз в 10 с): свежий замер -> editMessageWidgetData
+    public function updateMetricsWidget(): void
+    {
+        $conf = $this->getPacConf();
+        $id   = (int) ($conf['widget_metrics'] ?? 0);
+        // виджета нет (не отправился при старте или сообщение удалили) — пробуем отправить заново
+        if ($id <= 0) {
+            $this->sendMetricsWidget();
+            return;
+        }
+        require __DIR__ . '/config.php';
+        $chat = (int) ($c['admin'][0] ?? 0);
+        if ($chat === 0) {
+            return;
+        }
+        $r = $this->editWidgetData($chat, $id, $this->metricsWidgetState($this->serverMetrics()));
+        // сеть/таймаут: id не трогаем, повторим в следующем цикле
+        if ($r === null) {
+            return;
+        }
+        if (empty($r['ok'])) {
+            $d     = (string) ($r['description'] ?? '');
+            // сообщение удалили вручную — id снимаем, виджет переотправится в следующем цикле;
+            // остальные ошибки (chat not found, нет прав, старый api) не должны превращаться
+            // в спам виджетами, поэтому там ещё и часовая пауза
+            $gone  = stripos($d, 'message to edit not found') !== false
+                || stripos($d, 'message not found') !== false
+                || stripos($d, 'message_id_invalid') !== false;
+            $patch = ['widget_metrics' => null];
+            if (!$gone) {
+                $patch['widget_metrics_fail'] = time();
+            }
+            $this->patchPacConf($patch);
+        }
+    }
+
     public function menu($type = false, $arg = false, $return = false)
     {
         $conf   = $this->getPacConf();
@@ -7745,9 +7865,13 @@ DNS-over-HTTPS with IP:
             }
             $cron   = $this->dontshowcron ? '' : $this->i18n($this->dockerExecOut("pgrep -f '[c]ron.php'", 'service') ? 'on' : 'off') . ' cron';
             $main[] = 'v' . getenv('VER') . " $branch" . ($update !== '' ? " (have updates: $update)" : '');
-            $metrics = $this->metricsBlock();
-            if (!empty($metrics)) {
-                $main[] = "<code>$metrics</code>";
+            // метрики вынесены в отдельный виджет (cron обновляет его раз в 10 с);
+            // в меню блок остаётся фолбэком — если отправить виджет не удалось (старый bot api)
+            if (empty($conf['widget_metrics'])) {
+                $metrics = $this->metricsBlock();
+                if (!empty($metrics)) {
+                    $main[] = "<code>$metrics</code>";
+                }
             }
 
             if (!empty($conf['domain'])) {
@@ -15473,6 +15597,39 @@ DNS-over-HTTPS with IP:
             $data['reply_markup'] = json_encode($extra);
         }
         return $this->request('editMessageText', $data);
+    }
+
+    // HTML-виджет (Bot API 10.4): html фиксируется в сообщении, состояние меняется только
+    // через editWidgetData() -> chat_data. Лимиты: html <= 32768 байт (<= 4096 после zlib),
+    // caption/chat_data <= 1024 байт, widgets пока работают только в приватном чате с ботом
+    public function sendWidget($chat, $html, $caption = '', $chat_data = '', $width = 0, $height = 0, $button = false)
+    {
+        $data = [
+            'chat_id'    => $chat,
+            'html'       => $html,
+            'caption'    => $caption,
+            'parse_mode' => 'HTML',
+            'chat_data'  => $chat_data,
+        ];
+        if ($width > 0) {
+            $data['width'] = (int) $width;
+        }
+        if ($height > 0) {
+            $data['height'] = (int) $height;
+        }
+        if ($button) {
+            $data['reply_markup'] = json_encode(['inline_keyboard' => $button]);
+        }
+        return $this->request('sendWidget', $data);
+    }
+
+    public function editWidgetData($chat, $message_id, $chat_data)
+    {
+        return $this->request('editMessageWidgetData', [
+            'chat_id'    => $chat,
+            'message_id' => $message_id,
+            'chat_data'  => $chat_data,
+        ]);
     }
 
     public function answer($callback_id, $textNotify = false, $notify = false)
