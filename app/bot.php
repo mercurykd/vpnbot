@@ -3424,10 +3424,21 @@ class Bot
         ]);
         $r = curl_exec($ch);
         curl_close($ch);
-        return is_string($r) ? $r : '';
+        if (!is_string($r)) {
+            return '';
+        }
+        // тело не в UTF-8 (зеркало/прокси перекодировал changelog в cp1251 и подобное):
+        // пишем это в лог, а такие строки отбрасывает versionDiff(), чтобы уведомление ушло
+        if ($r !== '' && !mb_check_encoding($r, 'UTF-8')) {
+            error_log('checkVersion: remote version is not valid utf-8 (' . strlen($r) . ' bytes)');
+        }
+        return $r;
     }
 
-    // блоки changelog, которых нет в локальной версии (всё выше текущей), максимум 10 строк
+    // блоки changelog, которых нет в локальной версии (всё выше текущей), максимум 10 строк.
+    // Строки с битым UTF-8 не берём: htmlspecialchars() на таком тексте возвращает '' (без
+    // ENT_SUBSTITUTE), telegram отклоняет пустой текст и уведомление теряется. Битые байты
+    // обычно означают, что version тянули через кривое зеркало/прокси (перекодировка в cp1251)
     protected function versionDiff(string $remote, string $current): array
     {
         if ($current === '' || $remote === '') {
@@ -3438,9 +3449,14 @@ class Bot
             if ($this->versionHeader($line) === $current) {
                 return $out;
             }
-            if (trim($line) !== '') {
-                $out[] = $line;
+            if (trim($line) === '') {
+                continue;
             }
+            if (!mb_check_encoding($line, 'UTF-8')) {
+                error_log('checkVersion: changelog line is not valid utf-8, skipped');
+                continue;
+            }
+            $out[] = $line;
             if (count($out) >= 10) {
                 return $out;
             }
@@ -3479,13 +3495,19 @@ class Bot
             if (($pac['updversion'] ?? '') === $last) {
                 return;
             }
-            $this->patchPacConf(['updversion' => $last]);
             $diff = $this->versionDiff($remote, $current) ?: ['new version: ' . $last];
+            // ENT_SUBSTITUTE: битые байты заменяются на «�», иначе htmlspecialchars() вернул бы
+            // '' и telegram отклонил сообщение как пустое (см. versionDiff())
+            $text = htmlspecialchars(implode("\n", $diff), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            if (trim($text) === '') {
+                $text = 'new version: ' . $last;
+            }
             exec('timeout 20 git -C / fetch 2>/dev/null');
+            $sent = false;
             foreach ($c['admin'] as $k => $v) {
                 // changelog может содержать < > (например «<узел>») — при parse_mode HTML
                 // такое сообщение telegram отклоняет целиком
-                $this->send($v, htmlspecialchars(implode("\n", $diff), ENT_QUOTES, 'UTF-8'), 0, [
+                $r = $this->send($v, $text, 0, [
                     [
                         [
                             'text'    => 'changelog',
@@ -3497,6 +3519,15 @@ class Bot
                         ],
                     ]
                 ]);
+                if (!empty($r['ok'])) {
+                    $sent = true;
+                }
+            }
+            // метку «показали» ставим только после успешной отправки: раньше она писалась до
+            // неё, и одна неудачная отправка (пустой текст, сеть) глушила уведомление до
+            // следующей версии — в меню оставалось только «have updates»
+            if ($sent) {
+                $this->patchPacConf(['updversion' => $last]);
             }
             if (!empty($pac['autoupdate'])) {
                 $this->input['chat'] = $this->input['from'] = $c['admin'][0];
