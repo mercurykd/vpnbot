@@ -77,6 +77,10 @@ $i = [
         'en' => 'server load',
         'ru' => 'нагрузка на сервер',
     ],
+    'widget off'           => [
+        'en' => 'html widgets are disabled by telegram',
+        'ru' => 'html-виджеты отключены телеграмом',
+    ],
     'donate'               => [
         'en' => 'donate',
         'ru' => 'донат',

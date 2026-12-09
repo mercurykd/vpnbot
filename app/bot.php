@@ -186,9 +186,10 @@ class Bot
     public function action()
     {
         switch (true) {
-            // запуск бота в чате: сначала виджет нагрузки (его дальше обновляет cron), затем меню
+            // запуск бота в чате: сначала виджет нагрузки (его дальше обновляет cron), затем меню.
+            // force: /start — ручное действие, пробуем отправить виджет даже после недавней ошибки api
             case preg_match('~^/start$~', $this->input['message'], $m):
-                $this->sendMetricsWidget();
+                $this->sendMetricsWidget(true);
                 $this->menu();
                 break;
             // смена айпи сервера
@@ -4261,8 +4262,8 @@ class Bot
         $p  = $this->getPacConf();
         $ip = getenv('IP');
         // виджет нагрузки уходит первым: сообщение "start IP" ниже станет меню, и виджет
-        // окажется над ним (в самом меню блока метрик больше нет)
-        $this->sendMetricsWidget();
+        // окажется над ним (в самом меню блока метрик больше нет). force: рестарт — явное действие
+        $this->sendMetricsWidget(true);
         $r  = $this->send($c['admin'][0], "start $ip");
 
         $this->input['chat']        = $c['admin'][0];
@@ -7770,12 +7771,13 @@ DNS-over-HTTPS with IP:
     }
 
     // отправка виджета в чат админа: id сообщения храним в pac, чтобы cron его обновлял
-    public function sendMetricsWidget(): bool
+    public function sendMetricsWidget(bool $force = false): bool
     {
         $conf = $this->getPacConf();
-        // локальный bot api может не знать sendWidget (виджеты появились в Bot API 10.4):
-        // после неудачи не долбим api каждые 10 с
-        if (!empty($conf['widget_metrics_fail']) && time() - (int) $conf['widget_metrics_fail'] < 3600) {
+        // widget_metrics_fail — время, раньше которого не пробуем: локальный bot api может не
+        // знать sendWidget (виджеты появились в Bot API 10.4), и долбить его каждые 10 с незачем.
+        // $force = ручной /start: пробуем сразу, даже если пауза ещё не вышла
+        if (!$force && (int) ($conf['widget_metrics_fail'] ?? 0) > time()) {
             return false;
         }
         $html = $this->metricsWidgetHtml();
@@ -7787,12 +7789,10 @@ DNS-over-HTTPS with IP:
         if ($chat === 0) {
             return false;
         }
-        // прошлый виджет удаляем: иначе в чате остаётся блок с замершими значениями
-        if (!empty($conf['widget_metrics'])) {
-            $this->delete($chat, (int) $conf['widget_metrics']);
-            $this->patchPacConf(['widget_metrics' => null]);
-        }
-        $m = $this->serverMetrics(0);
+        // прошлый виджет удаляем только после успешной отправки нового: иначе неудачный
+        // рестарт оставил бы чат вообще без виджета (а старый показывал бы замершие значения)
+        $old = (int) ($conf['widget_metrics'] ?? 0);
+        $m   = $this->serverMetrics(0);
         // нечего показывать (нет /proc, не смогли посчитать) — как и metricsBlock(), виджет не шлём
         if (empty($m['ramTotal']) && empty($m['diskTotal']) && empty($m['cpu'])) {
             return false;
@@ -7800,11 +7800,44 @@ DNS-over-HTTPS with IP:
         $r  = $this->sendWidget($chat, $html, $this->i18n('server load'), $this->metricsWidgetState($m));
         $id = (int) ($r['result']['message_id'] ?? 0);
         if ($id > 0) {
-            $this->patchPacConf(['widget_metrics' => $id, 'widget_metrics_fail' => null]);
+            if ($old > 0 && $old !== $id) {
+                $this->delete($chat, $old);
+            }
+            $this->patchPacConf(['widget_metrics' => $id, 'widget_metrics_fail' => null, 'widget_metrics_error' => null]);
             return true;
         }
-        $this->patchPacConf(['widget_metrics_fail' => time()]);
+        $this->patchPacConf([
+            'widget_metrics_fail'  => time() + $this->widgetRetryDelay($r),
+            'widget_metrics_error' => $this->widgetErrorText($r),
+        ]);
         return false;
+    }
+
+    // пауза перед следующей попыткой: сеть/флуд/5xx — минута, остальное — час. Час же и для
+    // INPUT_MEDIA_WIDGET_NOT_ALLOWED: телеграм выключил html-виджеты у всех 13.11.2026
+    // (RCE в песочнице, t.me/tdlib_bot_api/issues/947), даты возврата нет — бот сам подхватит
+    // фичу в течение часа после того, как её включат обратно
+    protected function widgetRetryDelay(?array $r): int
+    {
+        if ($r === null) {
+            return 60;
+        }
+        $code = (int) ($r['error_code'] ?? 0);
+        $d    = strtolower((string) ($r['description'] ?? ''));
+        if ($code >= 500 || strpos($d, 'too many requests') !== false || strpos($d, 'retry after') !== false) {
+            return 60;
+        }
+        return 3600;
+    }
+
+    // текст ошибки api для pac/меню: без него причина отказа видна только в logs/requests_error
+    protected function widgetErrorText(?array $r): string
+    {
+        if ($r === null) {
+            return 'network error';
+        }
+        $d = trim((string) ($r['description'] ?? ''));
+        return mb_substr($d !== '' ? $d : 'unknown error', 0, 200);
     }
 
     // вызов из крона (раз в 10 с): свежий замер -> editMessageWidgetData
@@ -7831,13 +7864,16 @@ DNS-over-HTTPS with IP:
             $d     = (string) ($r['description'] ?? '');
             // сообщение удалили вручную — id снимаем, виджет переотправится в следующем цикле;
             // остальные ошибки (chat not found, нет прав, старый api) не должны превращаться
-            // в спам виджетами, поэтому там ещё и часовая пауза
+            // в спам виджетами, поэтому там ещё и пауза
             $gone  = stripos($d, 'message to edit not found') !== false
                 || stripos($d, 'message not found') !== false
                 || stripos($d, 'message_id_invalid') !== false;
             $patch = ['widget_metrics' => null];
-            if (!$gone) {
-                $patch['widget_metrics_fail'] = time();
+            if ($gone) {
+                $patch['widget_metrics_error'] = null;
+            } else {
+                $patch['widget_metrics_fail']  = time() + $this->widgetRetryDelay($r);
+                $patch['widget_metrics_error'] = $this->widgetErrorText($r);
             }
             $this->patchPacConf($patch);
         }
@@ -7871,6 +7907,18 @@ DNS-over-HTTPS with IP:
                 $metrics = $this->metricsBlock();
                 if (!empty($metrics)) {
                     $main[] = "<code>$metrics</code>";
+                }
+                // причина, по которой виджета нет (sendWidget/editMessageWidgetData отказал api)
+                if (!empty($conf['widget_metrics_error'])) {
+                    $err = (string) $conf['widget_metrics_error'];
+                    // телеграм выключил виджеты у всех: сырой код в меню ничего не объясняет
+                    $main[] = '<i>widget: ' . htmlspecialchars(
+                        strpos($err, 'INPUT_MEDIA_WIDGET_NOT_ALLOWED') !== false
+                            ? $this->i18n('widget off') . ' (INPUT_MEDIA_WIDGET_NOT_ALLOWED)'
+                            : $err,
+                        ENT_QUOTES,
+                        'UTF-8'
+                    ) . '</i>';
                 }
             }
 
