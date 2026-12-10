@@ -9097,6 +9097,7 @@ DNS-over-HTTPS with IP:
                                     . "&sni={$c['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0]}"
                                     . "&fp=chrome&pbk={$pac['xray']}"
                                     . "&sid={$c['inbounds'][0]['streamSettings']['realitySettings']['shortIds'][0]}"
+                                    . "&support-x25519mlkem768=true"
                                     . "&type=tcp"
                                     . "&flow=xtls-rprx-vision"
                                     . "#{$c['inbounds'][0]['settings']['clients'][$i]['email']}";
@@ -12657,6 +12658,10 @@ DNS-over-HTTPS with IP:
                         $c['proxies'][$index]['reality-opts'] = [
                             'public-key' => '~public_key~',
                             'short-id'   => '~short_id~',
+                            // xray >= 26.9.8 требует от клиента ML-KEM keyshare для REALITY;
+                            // без флага mihomo/Clash получает "REALITY authentication failed"
+                            // (MetaCubeX/mihomo#3573, 3x-ui#6568)
+                            'support-x25519mlkem768' => true,
                         ];
                         break;
                     case $pac['transport'] == 'xhttp':
@@ -12790,6 +12795,16 @@ DNS-over-HTTPS with IP:
             '~ip~'           => $this->ip,
             '~outbound~'     => $outbound,
         ]), true);
+
+        // адрес прокси в профиле задан доменом, а dns у клиента настроен на DoH этого же домена:
+        // получается цикл «резолв сервера требует туннель, туннель требует резолв» — mihomo
+        // тратит dial-таймаут на недоступный bootstrap (8.8.8.8) и отдаёт context deadline exceeded.
+        // кладём в hosts IP сервера: домен остаётся в server/servername, резолв больше не нужен.
+        // только прямой домен бота: при cdn/linkdomain в server попадает хост CDN, его мапить нельзя.
+        if ($_GET['t'] == 'cl' && !empty($domain) && !filter_var($domain, FILTER_VALIDATE_IP)
+            && $domain === ($pac['domain'] ?? '') && filter_var($this->ip, FILTER_VALIDATE_IP)) {
+            $c['hosts'] = array_merge((array) ($c['hosts'] ?? []), [$domain => $this->ip]);
+        }
 
         // hosts из настроек: дописываем в клиентский конфиг
         $hosts = array_filter((array) ($pac['hosts'] ?? []), fn($ip) => $ip !== '');
@@ -14485,7 +14500,10 @@ DNS-over-HTTPS with IP:
         $x = $this->getXray();
         $h = $this->getHashBot();
 
-        $p['reality']['domain']      = $p['reality']['domain'] ?: 'yandex.ru';
+        // фейк-домен по умолчанию: yandex.ru как донор не годится — он рвёт ClientHello
+        // с post-quantum keyshare (X25519MLKEM768), который шлют современные клиенты
+        // (X25519 проходит, X25519MLKEM768 → RST). Ядро само предупреждает про такой target.
+        $p['reality']['domain']      = $p['reality']['domain'] ?: 'www.microsoft.com';
         $p['reality']['destination'] = $p['reality']['destination'] ?: $p['reality']['domain'] . ':443';
         $p['transport'] = $transport;
 

@@ -44,7 +44,7 @@
         ],
         "auto-route": true,
         "auto-detect-interface": true,
-        "strict-route": true
+        "strict-route": false
     },
     "dns": {
         "enable": true,
@@ -80,7 +80,8 @@
             "tls": true,
             "reality-opts": {
                 "public-key": "~public_key~",
-                "short-id": "~short_id~"
+                "short-id": "~short_id~",
+                "support-x25519mlkem768": true
             },
             "servername": "~server_name~",
             "client-fingerprint": "chrome"
