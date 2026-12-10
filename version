@@ -1,3 +1,9 @@
+10.12.2026 v2.32
+- vless-пользователь: кнопка «warp-профиль» — генератор отдельного WARP-аккаунта Cloudflare, профиль сохраняется в самом клиенте xray.json (поле «warp»; незнакомые поля клиента ядро молча игнорирует, это же делают GUI-клиенты, см. XTLS/Xray-core#6784), в клиентских конфигах (v2ray/sing-box/mihomo) основной outbound подменяется на этот WARP: тег/имя основного outbound'а сохраняются, поэтому правила, группы и балансеры продолжают работать; при включённом warp-профиле ручной ?e=N игнорируется
+- warp-профиль: в профиль пишется reserved (первые 3 байта client_id) — без него xray/sing-box/mihomo обычно не подключаются к WARP; amnezia-параметры сохраняются в профиле (маска I1 + нулевые Jc/S1-S2 и H1-H4 = 1-4, как в .conf генератора): mihomo применяет их через amnezia-wg-option, xray и sing-box получают чистый wireguard — amnezia они не умеют, а заголовки WG у Cloudflare и так стандартные; endpoint остаётся именем из wgcf, без резолва в IP
+- в списке vless-пользователей видно «warp» по аналогии с привязкой awg; в карточке — статус профиля, перегенерация и удаление
+- warp-генератор (меню warp): reserved вынесен в общий хелпер warpReserved(), поведение не изменилось
+
 10.12.2026 v2.31.9
 - xray/clash: REALITY для mihomo/Clash — ядро Xray >= 26.9.8 требует от клиента ML-KEM keyshare: в clash-шаблон (reality-opts) и в vless-ссылку добавлен support-x25519mlkem768, без него клиент получал «REALITY authentication failed» (MetaCubeX/mihomo#3573, 3x-ui#6568); sing-box берет ML-KEM из uTLS-отпечатка, но версии < 1.11 сломаются так же
 - xray: дефолтный донор reality — www.microsoft.com вместо yandex.ru (yandex.ru рвёт ClientHello с ML-KEM keyshare: X25519 проходит, X25519MLKEM768 → RST; ядро само предупреждает про такой target при старте)

@@ -533,6 +533,30 @@ $i = [
         'en' => 'warp generator: Cloudflare registration failed, try later',
         'ru' => 'генератор warp: регистрация в Cloudflare не удалась, попробуйте позже',
     ],
+    'warp profile'  => [
+        'en' => 'warp profile',
+        'ru' => 'warp-профиль',
+    ],
+    'warp profile on'  => [
+        'en' => 'warp profile: on — client configs get this WARP instead of the main vless outbound',
+        'ru' => 'warp-профиль включён — в клиентских конфигах вместо основного vless outbound выдаётся этот WARP',
+    ],
+    'warp profile off'  => [
+        'en' => 'warp profile: off — client configs use the usual vless outbound',
+        'ru' => 'warp-профиль выключен — клиентские конфиги используют обычный vless outbound',
+    ],
+    'warp profile note'  => [
+        'en' => "one-time WARP account, independent from the server WARP; stored in the client profile in xray.json (xray ignores unknown client fields).\namnezia signature packet (I1) is kept in the profile: mihomo uses it, xray/sing-box get plain wireguard.\nre-import the subscription in the client app after (re)generation.",
+        'ru' => "разовый WARP-аккаунт, не связан с серверным WARP; хранится в профиле клиента в xray.json (xray игнорирует незнакомые поля клиента).\namnezia signature-пакет (I1) остаётся в профиле: mihomo применяет его, xray/sing-box получают чистый wireguard.\nпосле (пере)генерации переимпортируйте подписку в клиенте.",
+    ],
+    'warp profile no reserved'  => [
+        'en' => 'reserved is missing: some clients (xray/sing-box) may not connect — regenerate',
+        'ru' => 'reserved не получен: часть клиентов (xray/sing-box) может не подключиться — перегенерируйте',
+    ],
+    'regenerate'  => [
+        'en' => 'regenerate',
+        'ru' => 'перегенерировать',
+    ],
     'one more'  => [
         'en' => 'one more',
         'ru' => 'ещё',

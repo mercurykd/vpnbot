@@ -753,6 +753,15 @@ class Bot
             case preg_match('~^/warpGen$~', $this->input['callback'], $m):
                 $this->warpGen();
                 break;
+            case preg_match('~^/warpXr (\d+)$~', $this->input['callback'], $m):
+                $this->warpUser($m[1]);
+                break;
+            case preg_match('~^/warpXrGen (\d+)$~', $this->input['callback'], $m):
+                $this->warpUserGen($m[1]);
+                break;
+            case preg_match('~^/warpXrDel (\d+)$~', $this->input['callback'], $m):
+                $this->warpUserDel($m[1]);
+                break;
             case preg_match('~^/warpPlus$~', $this->input['callback'], $m):
                 $this->warpPlus();
                 break;
@@ -10128,7 +10137,7 @@ DNS-over-HTTPS with IP:
             $time     = !empty($v['time']) ? $this->getTime($v['time']) : '';
             $data[]   = [
                 [
-                    'text'          => "{$v['email']}" . ($time ? ": $time" : '') . " (↓$download  ↑$upload)" . (!empty($v['awg']) ? " {$wg_clients[$v['awg']]['container']}-{$wg_clients[$v['awg']]['name']}" : ''),
+                    'text'          => "{$v['email']}" . ($time ? ": $time" : '') . " (↓$download  ↑$upload)" . (!empty($v['awg']) ? " {$wg_clients[$v['awg']]['container']}-{$wg_clients[$v['awg']]['name']}" : '') . (!empty($v['warp']) ? ' warp' : ''),
                     'callback_data' => "/userXr $k",
                 ],
             ];
@@ -10581,15 +10590,9 @@ DNS-over-HTTPS with IP:
             return;
         }
         // reserved (первые 3 байта client_id) нужен части клиентов, в .conf его нет
-        $reserved = [];
-        if (!empty($reg['client'])) {
-            $raw = base64_decode((string) $reg['client'], true);
-            if (is_string($raw) && strlen($raw) >= 3) {
-                $reserved = [ord($raw[0]), ord($raw[1]), ord($raw[2])];
-            }
-        }
-        $i1   = $this->warpI1();
-        $conf = $this->warpConfText($node, $i1, $reserved);
+        $reserved = $this->warpReserved((string) $reg['client']);
+        $i1       = $this->warpI1();
+        $conf     = $this->warpConfText($node, $i1, $reserved);
 
         $this->sendFile(
             $chat,
@@ -10616,6 +10619,147 @@ DNS-over-HTTPS with IP:
             ],
         ];
         $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $text), $data);
+    }
+
+    // warp-профиль влесс-пользователя: отдельный аккаунт Cloudflare лежит в самом клиенте
+    // xray.json (незнакомые поля клиента ядро игнорирует) и подменяет основной outbound
+    // в его клиентских конфигах (см. subscription())
+    public function warpUser($i)
+    {
+        $xray   = $this->getXray();
+        $client = $xray['inbounds'][0]['settings']['clients'][$i] ?? [];
+        if (empty($client)) {
+            $this->xray();
+            return;
+        }
+        $node = !empty($client['warp']) ? $this->parseNode((string) $client['warp']) : null;
+
+        $text[] = "Menu -> " . $this->i18n('xray') . " -> {$client['email']} -> " . $this->i18n('warp profile') . "\n";
+        $text[] = $this->i18n(empty($node) ? 'warp profile off' : 'warp profile on');
+        if (!empty($node)) {
+            $text[] = 'endpoint: <code>' . $node['host'] . ':' . $node['port'] . '</code>';
+            $text[] = 'address: <code>' . implode(', ', (array) $node['address']) . '</code>';
+            $text[] = 'mtu: <code>' . (int) (($node['mtu'] ?? 0) ?: 1280) . '</code>';
+            if (!empty($node['amnezia']['i1'])) {
+                $text[] = 'amnezia: <code>jc/s1/s2 = 0, h1-h4 = 1-4</code>';
+                $text[] = 'i1: <code>' . htmlspecialchars((string) $node['amnezia']['i1']) . '</code>';
+            }
+            if (empty($node['reserved'])) {
+                $text[] = $this->i18n('warp profile no reserved');
+            }
+            $text[] = '<pre><code>' . htmlspecialchars((string) $client['warp']) . '</code></pre>';
+        }
+        $text[] = $this->i18n('warp profile note');
+
+        $data[] = [
+            [
+                'text'          => $this->i18n(empty($node) ? 'warp generator' : 'regenerate'),
+                'callback_data' => "/warpXrGen $i",
+            ],
+        ];
+        if (!empty($node)) {
+            $data[] = [
+                [
+                    'text'          => $this->i18n('delete'),
+                    'callback_data' => "/warpXrDel $i",
+                ],
+            ];
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => "/userXr $i",
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text ?: ['...']),
+            $data ?: false,
+        );
+    }
+
+    // тот же генератор, что и в меню warp, но результат пишется в клиента, а не отправляется файлом
+    public function warpUserGen($i)
+    {
+        $xray = $this->getXray();
+        if (empty($xray['inbounds'][0]['settings']['clients'][$i])) {
+            $this->xray();
+            return;
+        }
+        $pac = $this->getPacConf();
+        $now = time();
+        $cnt = (int) ($pac['warpgen_count'] ?? 0);
+        if ($now - (int) ($pac['warpgen_time'] ?? 0) > 3600) {
+            $cnt = 0;
+        }
+        // регистрации идут с IP сервера и делят лимиты CF с серверным аккаунтом
+        if ($cnt >= 10) {
+            $this->answer($this->input['callback_id'], $this->i18n('warp generator limit'), true);
+            return;
+        }
+        $pac['warpgen_count'] = $cnt + 1;
+        $pac['warpgen_time']  = $now;
+        $this->setPacConf($pac);
+
+        $reg  = $this->warpRegister();
+        $node = empty($reg['profile']) ? null : $this->parseWireguardConf($reg['profile']);
+        if (empty($node)) {
+            $this->answer($this->input['callback_id'], $this->i18n('warp generator error'), true);
+            return;
+        }
+        // reserved (первые 3 байта client_id) нужен xray/sing-box/mihomo, в .conf его нет
+        $node['reserved'] = $this->warpReserved((string) $reg['client']);
+        // amnezia-параметры сохраняем в профиле (маска I1 и заголовки как в .conf генератора):
+        // mihomo применит их через amnezia-wg-option, xray/sing-box получат чистый wireguard
+        $node['amnezia'] = $this->warpAmnezia();
+        $node['proto']   = 'amnezia'; // ссылка в профиле — awg://, как у внешних amnezia-узлов
+
+        $xray['inbounds'][0]['settings']['clients'][$i]['warp'] = $this->wireguardLink($node);
+        // рестарт не нужен: ядро это поле не читает, серверный конфиг не меняется
+        file_put_contents('/config/xray.json', json_encode($xray, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $this->warpUser($i);
+    }
+
+    // снять warp-профиль: клиентские конфиги снова отдаются с обычным vless outbound'ом
+    public function warpUserDel($i)
+    {
+        $xray = $this->getXray();
+        if (!empty($xray['inbounds'][0]['settings']['clients'][$i]['warp'])) {
+            unset($xray['inbounds'][0]['settings']['clients'][$i]['warp']);
+            file_put_contents('/config/xray.json', json_encode($xray, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        }
+        $this->warpUser($i);
+    }
+
+    // reserved (первые 3 байта client_id): xray/sing-box/mihomo без него обычно не подключаются
+    // к WARP, а в .conf от wgcf его нет
+    protected function warpReserved(string $client): array
+    {
+        $raw = base64_decode($client, true);
+        if (!is_string($raw) || strlen($raw) < 3) {
+            return [];
+        }
+        return [ord($raw[0]), ord($raw[1]), ord($raw[2])];
+    }
+
+    // amnezia-параметры для WARP-профиля: обфускация только signature-пакетом (I1), заголовки
+    // WG остаются стандартными (1-4), S/J по нулям — иначе Cloudflare отбросит хендшейк
+    protected function warpAmnezia(?array $i1 = null): array
+    {
+        $i1 = $i1 ?? $this->warpI1();
+        return [
+            'jc'   => 0,
+            'jmin' => 0,
+            'jmax' => 0,
+            's1'   => 0,
+            's2'   => 0,
+            'h1'   => 1,
+            'h2'   => 2,
+            'h3'   => 3,
+            'h4'   => 4,
+            'i1'   => (string) ($i1[0] ?? ''),
+        ];
     }
 
     // регистрация отдельного аккаунта в контейнере wp: temp-каталог, /etc/warp не трогаем
@@ -10810,6 +10954,10 @@ DNS-over-HTTPS with IP:
         // с подменённым основным outbound'ом, и было непонятно, что именно он отдаёт.
         // Профили по-прежнему доступны из xray -> external outbounds.
         $text[]   = "sing-box windows: <a href='$scheme://{$domain}/pac$hash?t=si&r=w&s={$c['id']}'>windows service</a>";
+        if (!empty($c['warp'])) {
+            // в клиентских конфигах основной outbound подменён на этот WARP — предупреждаем сразу
+            $text[] = $this->i18n('warp profile on');
+        }
         $st       = $this->getXrayStats();
         $download = $this->getBytes($st['users'][$i]['global']['download'] + $st['users'][$i]['session']['download']);
         $upload   = $this->getBytes($st['users'][$i]['global']['upload'] + $st['users'][$i]['session']['upload']);
@@ -10898,6 +11046,12 @@ DNS-over-HTTPS with IP:
             [
                 'text'          => $this->i18n('hwid limit') . ': ' . ($hwidEnabled ? $hwidLimit : $this->i18n('off')) . ' (' . count($devices) . ')',
                 'callback_data' => "/hwidUser $i",
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('warp profile') . ': ' . $this->i18n(empty($c['warp']) ? 'off' : 'on'),
+                'callback_data' => "/warpXr $i",
             ],
         ];
         $data[] = [
@@ -12750,10 +12904,11 @@ DNS-over-HTTPS with IP:
                 break;
         }
         // профиль внешнего аутбаунда (?e=N, с 1): основной outbound подменяется выбранным узлом —
-        // так можно переключаться между узлами и в xray-клиентах, где селектора нет
+        // так можно переключаться между узлами и в xray-клиентах, где селектора нет.
+        // у пользователя со сгенерированным warp-профилем он главнее: ?e= игнорируем
         $profiles = $this->extProfiles($pac);
         $e        = (int) ($_GET['e'] ?? 0);
-        if ($e > 0 && !empty($profiles[$e - 1]) && $index !== null) {
+        if ($e > 0 && empty($client['warp']) && !empty($profiles[$e - 1]) && $index !== null) {
             $key  = $_GET['t'] == 'cl' ? 'proxies' : 'outbounds';
             $name = $_GET['t'] == 'cl' ? 'name' : 'tag';
             $node = $this->parseNode($profiles[$e - 1]);
@@ -12771,6 +12926,38 @@ DNS-over-HTTPS with IP:
             }
             // в профиле свои внешние аутбаунды не нужны
             $pac['externaloutbounds'] = [];
+        }
+        // warp-профиль пользователя: в его клиентских конфигах основной outbound заменяется на
+        // собственный WARP (профиль лежит в самом клиенте xray.json). Тег/имя основного outbound'а
+        // сохраняем — правила, группы и балансеры продолжают ссылаться на него
+        if (!empty($client['warp']) && isset($index) && !empty($warpNode = $this->parseNode((string) $client['warp']))) {
+            $key   = $_GET['t'] == 'cl' ? 'proxies' : 'outbounds';
+            $name  = $_GET['t'] == 'cl' ? 'name' : 'tag';
+            $wt    = (string) ($c[$key][$index][$name] ?? $outbound);
+            $built = $this->hopOutbound($warpNode, $type, $wt);
+            if (empty($built) && !empty($warpNode['amnezia'])) {
+                // amnezia-параметры (Jc/S1/H1-4/I1) понимает только mihomo: xray и sing-box
+                // получают чистый wireguard — заголовки WG у Cloudflare и так стандартные
+                $plain            = $warpNode;
+                $plain['proto']   = 'wireguard';
+                $plain['amnezia'] = [];
+                $built            = $this->hopOutbound($plain, $type, $wt);
+            }
+            if (!empty($built)) {
+                if ($_GET['t'] == 'si') {
+                    // в sing-box wireguard живёт в endpoints: тег переиспользуем, vless убираем
+                    $c['endpoints'][] = $built;
+                    unset($c[$key][$index]);
+                    $c[$key] = array_values($c[$key]);
+                    $index   = null;
+                } else {
+                    $c[$key][$index] = $built;
+                    // цепочку (dialer) на wireguard не вешаем: UDP-туннель через прокси не провести
+                    if (!empty($pac['hop'])) {
+                        $index = null;
+                    }
+                }
+            }
         }
         $c = $this->applyOutbounds($c, $index ?? null, $pac, $type, $_GET['t']);
         // элементы списков, которым назначен внешний узел (маршруты по спискам)
