@@ -397,6 +397,14 @@ $i = [
         'en' => '🟢 have updates',
         'ru' => '🟢 есть обновления',
     ],
+    'new versions'  => [
+        'en' => 'new versions',
+        'ru' => 'новых версий',
+    ],
+    'and more versions'  => [
+        'en' => 'and more new versions — full list in the changelog:',
+        'ru' => 'и ещё новых версий — полный список в changelog:',
+    ],
     'fake html'  => [
         'en' => 'fake html',
         'ru' => 'фейк заглушка',

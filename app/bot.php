@@ -3397,11 +3397,42 @@ class Bot
         $this->pinAdmin($conf['pinbackup']);
     }
 
+    // строки changelog. \R без /u разбирает текст побайтово и считает переводом строки байт
+    // 0x85 (NEL), а в UTF-8 это вторая половина «х» (0xD1 0x85): строка рвалась на каждой «х»,
+    // кусок до неё кончался висящим байтом и отбрасывался как битый UTF-8, а остаток уходил
+    // обрывком с середины фразы («сохраняются» -> «раняются», «хелпер» -> «елпер»). Поэтому
+    // разбор только с /u; не-UTF-8 тело (зеркало/прокси перекодировал changelog в cp1251)
+    // один раз пробуем перечитать как cp1251, иначе режем по \r\n и бракуем строки поштучно.
+    protected function versionLines(string $text): array
+    {
+        $text = str_replace(["\r\n", "\r"], "\n", (string) $text);
+        if (mb_check_encoding($text, 'UTF-8')) {
+            $lines = preg_split('~\R~u', $text);
+            return is_array($lines) ? $lines : explode("\n", $text);
+        }
+        $lines = explode("\n", $text);
+        // кириллицы в валидном UTF-8 нет ни в одной строке — тело перекодировано целиком
+        $cyrillic = 0;
+        foreach ($lines as $line) {
+            if (preg_match('~\p{Cyrillic}~u', $line)) {
+                $cyrillic++;
+            }
+        }
+        if ($cyrillic === 0) {
+            $fixed = @mb_convert_encoding($text, 'UTF-8', 'Windows-1251');
+            if (is_string($fixed) && $fixed !== '' && mb_check_encoding($fixed, 'UTF-8') && preg_match('~\p{Cyrillic}~u', $fixed)) {
+                error_log('checkVersion: remote version decoded as windows-1251');
+                return explode("\n", $fixed);
+            }
+        }
+        return $lines;
+    }
+
     // версия из шапки changelog: «08.12.2026 v2.31.4» -> «2.31.4» (после номера может быть
     // текст — у 2.31 там предупреждение «ВНИМАНИЕ!!! …», поэтому $ в шаблоне не ставим)
     protected function versionHeader(string $text): string
     {
-        foreach (preg_split('~\R~', $text) as $line) {
+        foreach ($this->versionLines($text) as $line) {
             if (preg_match('~^\s*\d{2}\.\d{2}\.\d{4}\s+v?([0-9]+(?:\.[0-9]+)*)\b~', $line, $m)) {
                 return $m[1];
             }
@@ -3437,41 +3468,153 @@ class Bot
             return '';
         }
         // тело не в UTF-8 (зеркало/прокси перекодировал changelog в cp1251 и подобное):
-        // пишем это в лог, а такие строки отбрасывает versionDiff(), чтобы уведомление ушло
+        // пишем это в лог, а такие строки отбрасывает versionBlocks(), чтобы уведомление ушло
         if ($r !== '' && !mb_check_encoding($r, 'UTF-8')) {
             error_log('checkVersion: remote version is not valid utf-8 (' . strlen($r) . ' bytes)');
         }
         return $r;
     }
 
-    // блоки changelog, которых нет в локальной версии (всё выше текущей), максимум 10 строк.
+    // «08.12.2026 v2.31 ВНИМАНИЕ!!! …» -> ['08.12.2026', 'ВНИМАНИЕ!!! …']: хвост шапки это
+    // предупреждение о релизе (у 2.31 — про обновление без доступа к серверу), терять нельзя
+    protected function versionHead(string $line): array
+    {
+        if (!preg_match('~^\s*(\d{2}\.\d{2}\.\d{4})\s+v?[0-9]+(?:\.[0-9]+)*\s*(.*)$~', $line, $m)) {
+            return ['', ''];
+        }
+        return [$m[1], trim($m[2])];
+    }
+
+    // блоки changelog выше текущей версии: версия, дата, предупреждение из шапки и пункты.
+    // Раньше отдавались первые 10 строк: один пункт это 200-450 символов, поэтому текст
+    // обрывался посреди версии, а версии шли сплошняком. found = false значит, что своей
+    // версии в удалённом файле нет (другая ветка / свой changelog) — тогда показываем номер.
     // Строки с битым UTF-8 не берём: htmlspecialchars() на таком тексте возвращает '' (без
-    // ENT_SUBSTITUTE), telegram отклоняет пустой текст и уведомление теряется. Битые байты
-    // обычно означают, что version тянули через кривое зеркало/прокси (перекодировка в cp1251)
-    protected function versionDiff(string $remote, string $current): array
+    // ENT_SUBSTITUTE), telegram отклоняет пустой текст и уведомление теряется.
+    protected function versionBlocks(string $remote, string $current): array
     {
         if ($current === '' || $remote === '') {
-            return [];
+            return ['found' => false, 'blocks' => []];
         }
-        $out = [];
-        foreach (preg_split('~\R~', $remote) as $line) {
-            if ($this->versionHeader($line) === $current) {
-                return $out;
-            }
-            if (trim($line) === '') {
-                continue;
-            }
+        $blocks = [];
+        $block  = null;
+        foreach ($this->versionLines($remote) as $line) {
             if (!mb_check_encoding($line, 'UTF-8')) {
                 error_log('checkVersion: changelog line is not valid utf-8, skipped');
                 continue;
             }
-            $out[] = $line;
-            if (count($out) >= 10) {
-                return $out;
+            $version = $this->versionHeader($line);
+            if ($version !== '') {
+                if ($version === $current) {
+                    // блок предыдущей (более новой) версии уже собран целиком — отдаём его
+                    if ($block !== null) {
+                        $blocks[] = $block;
+                    }
+                    return ['found' => true, 'blocks' => $blocks];
+                }
+                if ($block !== null) {
+                    $blocks[] = $block;
+                }
+                [$date, $notice] = $this->versionHead($line);
+                $block = [
+                    'version' => $version,
+                    'date'    => $date,
+                    'notice'  => $notice,
+                    'items'   => [],
+                ];
+                continue;
+            }
+            if (trim($line) === '') {
+                continue;
+            }
+            // текст до первой шапки (приписка сверху) — своим блоком без номера
+            $block ??= ['version' => '', 'date' => '', 'notice' => '', 'items' => []];
+            $block['items'][] = trim($line);
+        }
+        if ($block !== null) {
+            $blocks[] = $block;
+        }
+        return ['found' => false, 'blocks' => $blocks];
+    }
+
+    // пункт changelog в разметке телеграма: «- » -> «• », ведущая «тема» пункта (до первого
+    // «: », если она короткая) — жирным. Всё остальное экранируется: в changelog бывают
+    // «<узел>» и «>= 26.9.8», а с parse_mode HTML такое сообщение telegram отклоняет целиком
+    protected function versionItemText(string $item): string
+    {
+        $item = (string) preg_replace('~^[-*•]\s+~u', '• ', trim($item));
+        $item = htmlspecialchars($item, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        // «xray/clash: REALITY …» -> «<b>xray/clash:</b> REALITY …»; двоеточие в URL
+        // (https://…) и длинные куски темы не трогаем
+        if (preg_match('~^(•\s+)?([^:]{2,60}):\s~u', $item, $m) && stripos($m[2], 'http') === false) {
+            $item = $m[1] . '<b>' . $m[2] . ':</b>' . mb_substr($item, mb_strlen($m[1] . $m[2] . ':', 'UTF-8'), null, 'UTF-8');
+        }
+        return $item;
+    }
+
+    // одна версия: «<b>v2.32</b> · 10.12.2026», предупреждение из шапки, пункты списком
+    protected function versionBlockText(array $block): string
+    {
+        $lines = [];
+        if ($block['version'] !== '') {
+            $lines[] = '<b>v' . $block['version'] . '</b>' . ($block['date'] !== '' ? ' · ' . $block['date'] : '');
+        }
+        if ($block['notice'] !== '') {
+            $lines[] = '⚠ <i>' . htmlspecialchars($block['notice'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</i>';
+        }
+        foreach ($block['items'] as $item) {
+            $lines[] = $this->versionItemText($item);
+        }
+        return implode("\n", $lines);
+    }
+
+    // сводка «все версии новее текущей»: шапка с числом версий, дальше блок на версию.
+    // Режем на сообщения ТОЛЬКО по границам версий (версия не рвётся посередине); больше
+    // $max сообщений не шлём — остаток отдаём строкой «и ещё N версий» и кнопкой changelog
+    protected function versionUpdateMessages(array $blocks, string $current, string $last = ''): array
+    {
+        $limit = 3500; // символов в сообщении: лимит телеграма 4096, длиннее всё равно режет splitText
+        $max   = 6;    // столько сообщений подряд в чат — уже предел вежливости
+        $first = $blocks[0];
+        $top   = $first['version'] !== '' ? $first['version'] : ($last !== '' ? $last : $current);
+        $head  = '🆕 v' . $current . ' → v' . $top
+            . "\n" . $this->i18n('new versions') . ': ' . count($blocks);
+        $chunks = [];
+        $buf    = $head;
+        $used   = mb_strlen($head, 'UTF-8');
+        foreach ($blocks as $k => $block) {
+            $part = $this->versionBlockText($block);
+            $len  = mb_strlen($part, 'UTF-8');
+            $sep  = $buf === '' ? 0 : 2;
+            if ($buf !== '' && $used + $sep + $len > $limit) {
+                if (count($chunks) + 1 >= $max) {
+                    $chunks[] = $buf . "\n\n" . $this->i18n('and more versions') . ': ' . (count($blocks) - $k);
+                    return $this->versionChunkLabels($chunks, $current, $top);
+                }
+                $chunks[] = $buf;
+                $buf      = '';
+                $used     = 0;
+                $sep      = 0;
+            }
+            $buf  .= str_repeat("\n", $sep) . $part;
+            $used += $sep + $len;
+        }
+        $chunks[] = $buf;
+        return $this->versionChunkLabels($chunks, $current, $top);
+    }
+
+    // продолжения без шапки непонятны (какая версия, сколько ещё) — подписываем «N/M»
+    protected function versionChunkLabels(array $chunks, string $current, string $top): array
+    {
+        $total = count($chunks);
+        if ($total > 1) {
+            foreach ($chunks as $i => $chunk) {
+                if ($i > 0) {
+                    $chunks[$i] = '🆕 v' . $current . ' → v' . $top . ' (' . ($i + 1) . '/' . $total . ")\n" . $chunk;
+                }
             }
         }
-        // своей версии в удалённом файле нет (другая ветка / свой changelog) — показываем номер
-        return ['new version: ' . $this->versionHeader($remote)];
+        return $chunks;
     }
 
     public function checkVersion()
@@ -3504,32 +3647,36 @@ class Bot
             if (($pac['updversion'] ?? '') === $last) {
                 return;
             }
-            $diff = $this->versionDiff($remote, $current) ?: ['new version: ' . $last];
-            // ENT_SUBSTITUTE: битые байты заменяются на «�», иначе htmlspecialchars() вернул бы
-            // '' и telegram отклонил сообщение как пустое (см. versionDiff())
-            $text = htmlspecialchars(implode("\n", $diff), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            if (trim($text) === '') {
-                $text = 'new version: ' . $last;
+            $parsed   = $this->versionBlocks($remote, $current);
+            $messages = $parsed['found'] && !empty($parsed['blocks'])
+                ? $this->versionUpdateMessages($parsed['blocks'], $current, $last)
+                : [];
+            if (empty($messages)) {
+                // своей версии в удалённом файле нет (другая ветка / свой changelog)
+                $messages = ['new version: ' . $last];
             }
             exec('timeout 20 git -C / fetch 2>/dev/null');
-            $sent = false;
+            $sent  = false;
+            $lastI = count($messages) - 1;
             foreach ($c['admin'] as $k => $v) {
-                // changelog может содержать < > (например «<узел>») — при parse_mode HTML
-                // такое сообщение telegram отклоняет целиком
-                $r = $this->send($v, $text, 0, [
-                    [
+                foreach ($messages as $i => $text) {
+                    // changelog может содержать < > (например «<узел>») — при parse_mode HTML
+                    // такое сообщение telegram отклоняет целиком; кнопки — на последнем сообщении
+                    $r = $this->send($v, $text, 0, $i === $lastI ? [
                         [
-                            'text'    => 'changelog',
-                            'web_app' => ['url' => "https://raw.githubusercontent.com/mercurykd/vpnbot/" . rawurlencode($this->updateBranch()) . "/version"],
-                        ],
-                        [
-                            'text'          => $this->i18n('update bot'),
-                            'callback_data' => "/applyupdatebot",
-                        ],
-                    ]
-                ]);
-                if (!empty($r['ok'])) {
-                    $sent = true;
+                            [
+                                'text'    => 'changelog',
+                                'web_app' => ['url' => "https://raw.githubusercontent.com/mercurykd/vpnbot/" . rawurlencode($this->updateBranch()) . "/version"],
+                            ],
+                            [
+                                'text'          => $this->i18n('update bot'),
+                                'callback_data' => "/applyupdatebot",
+                            ],
+                        ]
+                    ] : false);
+                    if (!empty($r['ok'])) {
+                        $sent = true;
+                    }
                 }
             }
             // метку «показали» ставим только после успешной отправки: раньше она писалась до
@@ -15797,23 +15944,23 @@ DNS-over-HTTPS with IP:
 
     public function splitText($text, $size = 4096)
     {
-        $tails = preg_split('~\n~', $text);
-        if (!empty($tails)) {
-            foreach ($tails as $v) {
-                $lines[] = [
-                    'length' => mb_strlen($v, 'utf-8'),
-                    'text'   => $v,
-                ];
+        // куски собираем накопителем и следим за длиной: раньше индекс куска считался как
+        // ceil(кумулятивная_длина / size), поэтому сообщение могло выйти длиннее лимита
+        // телеграма (4096) и отклонялось целиком — часть текста терялась
+        $size = max(1, (int) $size);
+        $out  = [];
+        $cur  = '';
+        foreach (preg_split('~\n~', (string) $text) as $line) {
+            if ($cur !== '' && mb_strlen($cur, 'utf-8') + mb_strlen($line, 'utf-8') + 1 > $size) {
+                $out[] = $cur;
+                $cur   = '';
             }
-            $i = 0;
-            foreach ($lines as $v) {
-                $i += $v['length'];
-                $output[ceil($i / $size)] .= $v['text'] . "\n";
-            }
-            return array_values($output);
-        } else {
-            return [$text];
+            $cur .= $line . "\n";
         }
+        if ($cur !== '') {
+            $out[] = $cur;
+        }
+        return $out ?: [(string) $text];
     }
 
     public function sendDraft($chat, $draft_id, $text = '', $mode = 'HTML')
