@@ -13130,16 +13130,6 @@ DNS-over-HTTPS with IP:
             '~outbound~'     => $outbound,
         ]), true);
 
-        // адрес прокси в профиле задан доменом, а dns у клиента настроен на DoH этого же домена:
-        // получается цикл «резолв сервера требует туннель, туннель требует резолв» — mihomo
-        // тратит dial-таймаут на недоступный bootstrap (8.8.8.8) и отдаёт context deadline exceeded.
-        // кладём в hosts IP сервера: домен остаётся в server/servername, резолв больше не нужен.
-        // только прямой домен бота: при cdn/linkdomain в server попадает хост CDN, его мапить нельзя.
-        if ($_GET['t'] == 'cl' && !empty($domain) && !filter_var($domain, FILTER_VALIDATE_IP)
-            && $domain === ($pac['domain'] ?? '') && filter_var($this->ip, FILTER_VALIDATE_IP)) {
-            $c['hosts'] = array_merge((array) ($c['hosts'] ?? []), [$domain => $this->ip]);
-        }
-
         // hosts из настроек: дописываем в клиентский конфиг
         $hosts = array_filter((array) ($pac['hosts'] ?? []), fn($ip) => $ip !== '');
         if (!empty($hosts)) {
@@ -13221,6 +13211,16 @@ DNS-over-HTTPS with IP:
                 $c['route'] = $this->splitSingTargets($c['route'], $targets);
                 $c['route'] = $this->addRuleSet($c['route']);
                 $c['route'] = $this->createRuleSet($c['route'], $uid, $domain);
+                // sing-box 1.14: download_detour в remote rule-set устарел (в 1.16 удалят),
+                // вместо него — top-level http_clients: клиент direct с detour direct.
+                // rule-set'ы ссылаются на него по тегу (http_client: direct)
+                if (!empty($c['route']['rule_set'])) {
+                    $clients = (array) ($c['http_clients'] ?? []);
+                    if (!in_array('direct', array_column($clients, 'tag'), true)) {
+                        $clients[] = ['tag' => 'direct', 'detour' => 'direct'];
+                    }
+                    $c['http_clients'] = $clients;
+                }
                 if (!empty($c['route']['rules'])) {
                     foreach ($c['route']['rules'] as $k => $v) {
                         if (count($v) == 1 && array_key_exists('outbound', $v)) {
@@ -13452,7 +13452,9 @@ DNS-over-HTTPS with IP:
                         "type"            => "remote",
                         "format"          => "binary",
                         "url"             => $set['url'],
-                        "download_detour" => "direct",
+                        // sing-box 1.14+: download_detour устарел (удаление в 1.16),
+                        // качаем списки через HTTP-клиент direct из top-level http_clients
+                        "http_client"     => "direct",
                         "update_interval" => $set['time'],
                     ];
                     $route['rules'][$t[$set['type']]]['rule_set'][] = $k;
@@ -13537,7 +13539,9 @@ DNS-over-HTTPS with IP:
                         "update_interval" => $r['interval'],
                         "type"            => "remote",
                         "format"          => "binary",
-                        "download_detour" => "direct",
+                        // sing-box 1.14+: download_detour устарел (удаление в 1.16),
+                        // качаем списки через HTTP-клиент direct из top-level http_clients
+                        "http_client"     => "direct",
                     ];
                     $route['rules'][$k]['rule_set'][] = $r['name'];
                 }
@@ -14157,6 +14161,11 @@ DNS-over-HTTPS with IP:
             [[
                 'text'          => $this->i18n($c['hy'] ? 'on' : 'off') . ' ' . explode(':', $c['hy']['ports'][0])[0] . ' hysteria',
                 'callback_data' => "/changePort hy",
+            ]],
+            [[
+                // клиент ходит в TURN-серверы VK, а они шлют DTLS на этот UDP-порт
+                'text'          => $this->i18n($c['turn'] ? 'on' : 'off') . ' 56000 ' . $this->i18n('turn'),
+                'callback_data' => "/hidePort turn",
             ]],
         ];
         if (!empty($pac['restart'])) {

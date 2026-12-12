@@ -495,9 +495,6 @@ services:
             - ./config:/config
             - ./logs/:/logs/
             - ./scripts/start_turn.sh:/start_turn.sh
-        # клиент ходит в TURN-серверы VK, а они шлют DTLS на этот UDP-порт
-        ports:
-            - 56000:56000/udp
         hostname: turn
         container_name: turn-${VER}
         depends_on:
