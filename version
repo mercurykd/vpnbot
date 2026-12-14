@@ -1,3 +1,6 @@
+14.12.2026 v2.33.3
+- vless -> tun lists: «delete all» в package/process — не было кнопки back, а «yes» ничего не делал и оставлял кнопку в состоянии загрузки: в deleteAll/deleteYes не было веток tunpackage/tunprocess (ни возврата, ни перерисовки, ни ответа на callback); заодно answerCallbackQuery добавлен для всех delete-all, кроме includelist, где его отправляет updatepac.php
+
 14.12.2026 v2.33.2
 - vless -> tun lists -> package: исправлена кнопка «добавить ru-app-list» — в inline_keyboard попадал объект кнопки вместо ряда, telegram отклонял editMessageText (400), из-за чего экран package не открывался
 

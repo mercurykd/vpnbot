@@ -6783,6 +6783,11 @@ DNS-over-HTTPS with IP:
         $c = $this->getPacConf();
         unset($c[$type]);
         $this->setPacConf($c);
+        // отвечаем на callback сразу (для includelist — updatepac.php после пересборки PAC),
+        // иначе кнопка «yes» остаётся в состоянии загрузки
+        if ($type !== 'includelist' && !empty($this->input['callback_id'])) {
+            $this->answer($this->input['callback_id']);
+        }
         switch ($type) {
             case 'includelist':
                 $this->pacUpdate();
@@ -6798,6 +6803,12 @@ DNS-over-HTTPS with IP:
                 break;
             case 'processlist':
                 $this->xtlsprocess();
+                break;
+            case 'tunpackage':
+                $this->tunpackage();
+                break;
+            case 'tunprocess':
+                $this->tunprocess();
                 break;
             case 'rulessetlist':
                 $this->xtlsrulesset();
@@ -6826,6 +6837,12 @@ DNS-over-HTTPS with IP:
             case 'processlist':
                 $dir = 'PROCESS';
                 break;
+            case 'tunpackage':
+                $dir = 'TUN PACKAGE';
+                break;
+            case 'tunprocess':
+                $dir = 'TUN PROCESS';
+                break;
             case 'subnetlist':
                 $dir = 'SUBNET';
                 break;
@@ -6834,6 +6851,9 @@ DNS-over-HTTPS with IP:
                 break;
             case 'externaloutbounds':
                 $dir = 'EXTERNAL OUTBOUNDS';
+                break;
+            default:
+                $dir = strtoupper((string) $type);
                 break;
         }
         $text   = <<<text
@@ -6883,6 +6903,22 @@ DNS-over-HTTPS with IP:
                     [
                         'text'          => $this->i18n('back'),
                         'callback_data' => "/xtlsprocess",
+                    ],
+                ];
+                break;
+            case 'tunpackage':
+                $data[] = [
+                    [
+                        'text'          => $this->i18n('back'),
+                        'callback_data' => "/tunpackage",
+                    ],
+                ];
+                break;
+            case 'tunprocess':
+                $data[] = [
+                    [
+                        'text'          => $this->i18n('back'),
+                        'callback_data' => "/tunprocess",
                     ],
                 ];
                 break;
