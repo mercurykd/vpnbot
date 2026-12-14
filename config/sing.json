@@ -57,7 +57,6 @@
             "server_port": 443,
             "uuid": "~uid~",
             "flow": "xtls-rprx-vision",
-            "packet_encoding": "",
             "tls": {
                 "enabled": true,
                 "insecure": false,

@@ -313,6 +313,22 @@ $i = [
         'en' => 'logs',
         'ru' => 'логи',
     ],
+    'log rotation'  => [
+        'en' => 'log rotation',
+        'ru' => 'ротация логов',
+    ],
+    'log rotation prompt'  => [
+        'en' => 'enter the log retention in days (0 - disable rotation)',
+        'ru' => 'введите срок хранения логов в днях (0 — выключить ротацию)',
+    ],
+    'days'  => [
+        'en' => 'days',
+        'ru' => 'дн.',
+    ],
+    'wrong format'  => [
+        'en' => 'wrong format',
+        'ru' => 'неверный формат',
+    ],
     'clear'  => [
         'en' => 'clear',
         'ru' => 'очистить',

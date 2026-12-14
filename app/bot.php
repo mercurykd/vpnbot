@@ -31,6 +31,8 @@ class Bot
     public $time2;
     public $time3;
     public $time_xray_stats;
+    // последний проход ретенции логов по датам (скан файлов построчно — не на каждый тик)
+    public $time_logs;
     public $admin;
     public $ports;
     public $containers = [];
@@ -854,6 +856,9 @@ class Bot
                 break;
             case preg_match('~^/autoCleanLogs$~', $this->input['callback'], $m):
                 $this->autoCleanLogs();
+                break;
+            case preg_match('~^/logRotate$~', $this->input['callback'], $m):
+                $this->logRotate();
                 break;
             case preg_match('~^/selfFakeDomain$~', $this->input['callback'], $m):
                 $this->selfFakeDomain();
@@ -3033,7 +3038,7 @@ class Bot
                             $list[$domain] = $ip;
                         }
                     } elseif ($type == 'rulessetlist') {
-                        if (preg_match('~^.+:.+:https?://.+~', $t[0])) {
+                        if (!empty($this->parseRuleSetKey((string) $t[0]))) {
                             $list[$t[0]] = (bool) $t[1];
                         }
                     } elseif ($type == 'externaloutbounds') {
@@ -3115,6 +3120,11 @@ class Bot
             $this->checkVersion();
             $this->checkBackup();
             $this->checkLogs();
+            // ретенция логов по датам: скан файлов построчно небыстрый, поэтому раз в 10 минут
+            if (empty($this->time_logs) || time() - $this->time_logs >= 600) {
+                $this->time_logs = time();
+                $this->rotateLogs();
+            }
             $this->checkResetXrayStats();
             $this->checkCert();
             $this->autoAnalyzeLogs();
@@ -5099,9 +5109,9 @@ DNS-over-HTTPS with IP:
             case 'rulessetlist':
                 $r = $this->send(
                     $this->input['chat'],
-                    "@{$this->input['username']} outbound[:behavior]:time:URL",
+                    "@{$this->input['username']} outbound[:behavior]:time:URL (time: 60s, 30m, 12h, 1d)",
                     $this->input['message_id'],
-                    reply: 'outbound[:behavior]:time:URL',
+                    reply: 'outbound[:behavior]:time:URL (60s, 30m, 12h, 1d)',
                 );
                 break;
             case 'externaloutbounds':
@@ -5131,9 +5141,14 @@ DNS-over-HTTPS with IP:
 
     public function addInclude(string $domains, $type)
     {
-        if ($type == 'rulessetlist' && !preg_match('~^.+:.+:https?://.+~', $domains)) {
-            $this->send($this->input['from'], 'wrong pattern, enter [direct|block|proxy|custom outbound]:time:URL');
-            return;
+        if ($type == 'rulessetlist') {
+            // проверяем каждый пункт парсером: time может быть 60, 60s, 30m, 12h, 1d
+            foreach (array_filter(array_map('trim', explode(',', $domains))) as $line) {
+                if (empty($this->parseRuleSetKey($line))) {
+                    $this->send($this->input['from'], 'wrong pattern, enter outbound[:behavior]:time:URL (time: 60s, 30m, 12h, 1d)');
+                    return;
+                }
+            }
         }
         if ($type == 'externaloutbounds') {
             $domains = $this->parseExternalOutbounds($domains);
@@ -10558,6 +10573,12 @@ DNS-over-HTTPS with IP:
                     $currentPosition = ftell($r);
                     clearstatcache();
                     $fileSize = filesize($log);
+                    // файл обнулили ротацией/очисткой: позиция осталась за концом файла,
+                    // без сброса новые строки больше не читались бы
+                    if ($fileSize !== false && $fileSize < $currentPosition) {
+                        fseek($r, 0);
+                        $currentPosition = 0;
+                    }
                     if ($fileSize > $currentPosition) {
                         fseek($r, $currentPosition); // сброс флага feof
                         while (!feof($r)) {
@@ -12897,6 +12918,14 @@ DNS-over-HTTPS with IP:
                 break;
             case 'si':
                 $c['outbounds'][$index]['uuid'] = '~uid~';
+                // sing-box: packet_encoding="" отключает XUDP, а под flow=xtls-rprx-vision
+                // Xray отклоняет обычную UDP-команду ("xtls-rprx-vision doesn't support UDP").
+                // Пустое/неизвестное значение убираем — sing-box включит XUDP по умолчанию
+                // (так же, как для внешних узлов); явные xudp/packetaddr не трогаем.
+                $packetEncoding = $c['outbounds'][$index]['packet_encoding'] ?? null;
+                if ($packetEncoding !== null && !in_array((string) $packetEncoding, ['xudp', 'packetaddr'], true)) {
+                    unset($c['outbounds'][$index]['packet_encoding']);
+                }
                 switch ($pac['transport']) {
                     case 'Reality':
                         unset($c['outbounds'][$index]["transport"]);
@@ -13300,16 +13329,25 @@ DNS-over-HTTPS with IP:
         ];
     }
 
-    // ключ rulessetlist: outbound[:behavior]:time:URL (behavior нужен mihomo, по умолчанию domain)
+    // ключ rulessetlist: outbound[:behavior]:time:URL (behavior нужен mihomo, по умолчанию domain).
+    // time — секунды голой цифрой (60) или с единицей: 60s, 30m, 12h, 1d.
+    // 'time' — нормализованная строка длительности для sing-box (update_interval),
+    // 'seconds' — то же в секундах для mihomo (interval).
     public function parseRuleSetKey(string $key): array
     {
-        if (!preg_match('~^([^:]+):(?:([^:]+):)?(\d+):(https?://.+)$~', $key, $m)) {
+        if (!preg_match('~^([^:]+):(?:([^:]+):)?(\d+[smhd]?):(https?://.+)$~i', $key, $m)) {
             return [];
         }
+        if (!preg_match('~^(\d+)([smhd]?)$~i', $m[3], $t)) {
+            return [];
+        }
+        $num  = (int) $t[1];
+        $unit = strtolower($t[2] ?: 's');
         return [
             'type'     => $m[1],
             'behavior' => $m[2] !== '' ? $m[2] : 'domain',
-            'time'     => (int) $m[3],
+            'time'     => $num . $unit,
+            'seconds'  => $num * ['s' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$unit],
             'url'      => $m[4],
         ];
     }
@@ -13347,7 +13385,7 @@ DNS-over-HTTPS with IP:
                 $c['rule-providers'][$url] = [
                     'type'     => 'http',
                     'url'      => $url,
-                    'interval' => $set['time'],
+                    'interval' => $set['seconds'],
                     'behavior' => $set['behavior'],
                     'format'   => $m[1],
                 ];
@@ -14633,6 +14671,14 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/autoCleanLogs",
             ],
         ];
+        // ротация по возрасту: сколько дней хранить записи в логах
+        $keep = (int) ($p['log_keep_days'] ?? 0);
+        $data[] = [
+            [
+                'text'          => $this->i18n('log rotation') . ': ' . ($keep > 0 ? $keep . ' ' . $this->i18n('days') : $this->i18n('off')),
+                'callback_data' => "/logRotate",
+            ],
+        ];
         $data[] = [
             [
                 'text'          => $this->i18n('back'),
@@ -14676,6 +14722,194 @@ DNS-over-HTTPS with IP:
         foreach (scandir('/logs/') as $k => $v) {
             file_put_contents("/logs/$v", '');
         }
+        $this->logs();
+    }
+
+    // ретенция логов по возрасту: в pac.json log_keep_days — сколько дней хранить записи.
+    // Файлы дописываются в конец и хронологичны, поэтому «удалить строки старше даты» =
+    // срезать старый префикс файла до первой записи не старше cutoff (trimLogPrefix).
+    // Так же безопасно для многострочных логов (requests: дата только в первой строке блока).
+    // Файлы, в которых дат не нашли (dnstt, баннеры xray), не трогаем.
+    // 0 / отсутствие ключа — ротация выключена. Возвращает число затронутых файлов.
+    public function rotateLogs(): int
+    {
+        $days = (int) ($this->getPacConf()['log_keep_days'] ?? 0);
+        if ($days <= 0) {
+            return 0;
+        }
+        $cutoff  = time() - $days * 86400;
+        $touched = 0;
+        clearstatcache();
+        foreach (scandir('/logs') ?: [] as $v) {
+            $path = "/logs/$v";
+            if ($v === '' || $v[0] === '.' || !is_file($path)) {
+                continue;
+            }
+            $cut = $this->logCutOffset($path, $cutoff);
+            // -1 — в файле нет разбираемых дат, 0 — старых записей нет
+            if ($cut > 0 && $this->trimLogPrefix($path, $cut)) {
+                $touched++;
+            }
+        }
+        return $touched;
+    }
+
+    // байтовое смещение первой записи не старше $cutoff.
+    // -1 — дат в файле нет (не наш формат, файл не трогаем);
+    // 0 — старых записей нет;
+    // >0 — сколько байт срезать с начала.
+    protected function logCutOffset(string $path, int $cutoff): int
+    {
+        $fh = @fopen($path, 'rb');
+        if (!$fh) {
+            return -1;
+        }
+        $offset = 0;
+        $cut    = -1;
+        $dated  = 0;
+        // конец последней полной строки: если старые все записи, режем до него, чтобы не
+        // оторвать недописанную строку, которую писатель как раз добавляет
+        $eof = 0;
+        while (($line = fgets($fh, 1048576)) !== false) {
+            $len = strlen($line);
+            if ($len > 0 && substr($line, -1) === "\n") {
+                $eof = $offset + $len;
+            }
+            $ts = $this->logLineTimestamp($line);
+            if ($ts !== null) {
+                $dated++;
+                if ($ts >= $cutoff) {
+                    $cut = $offset;
+                    break;
+                }
+            }
+            $offset += $len;
+        }
+        fclose($fh);
+        if ($cut >= 0) {
+            return $cut;
+        }
+        return $dated > 0 ? $eof : -1;
+    }
+
+    // время из начала строки лога; null — даты нет (JSON-тела, баннеры и т.п.).
+    // Форматы в проекте разные:
+    //   php_error:    [10-Dec-2026 14:16:27 Europe/Samara]
+    //   nginx/unit:   [10/Dec/2026:10:17:04 +0000] (в upstream_access дата в середине строки)
+    //   xray/adguard: 2026/12/10 10:16:32.081620
+    //   telemt:       2026-12-10T10:15:47.548035Z
+    //   requests:     2026-12-10 14:16:27
+    protected function logLineTimestamp(string $line): ?int
+    {
+        // telemt пишет цветные логи: \x1b[2m2026-12-10T...
+        if ($line !== '' && $line[0] === "\x1b") {
+            $line = (string) preg_replace('~^(?:\x1b\[[0-9;]*[A-Za-z])+~', '', $line);
+        }
+        if (preg_match('~^\[(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2})(?: [A-Za-z]+/[A-Za-z_+-]+)?\]~', $line, $m)) {
+            // таймзону из скобок не разбираем: php пишет её в TZ контейнера, а он же —
+            // default timezone процесса (TZ из .env), поэтому время трактуем как локальное
+            $dt = date_create_from_format('d-M-Y H:i:s', $m[1]);
+            return $dt ? $dt->getTimestamp() : null;
+        }
+        if (preg_match('~\[(\d{2}/[A-Za-z]{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]~', $line, $m)) {
+            $dt = date_create_from_format('d/M/Y:H:i:s O', $m[1]);
+            return $dt ? $dt->getTimestamp() : null;
+        }
+        if (preg_match('~^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})~', $line, $m)) {
+            $ts = strtotime($m[1]);
+            return $ts === false ? null : $ts;
+        }
+        // ISO/RFC3339; в requests_error дата в квадратных скобках в начале строки
+        if (preg_match('~^\[?(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)~', $line, $m)) {
+            $ts = strtotime($m[1]);
+            return $ts === false ? null : $ts;
+        }
+        return null;
+    }
+
+    // срезает с начала файла ровно $remove байт, оставляя хвост (свежие строки).
+    // Перезапись идёт кусками в том же файле, без временных копий на диске: читаем с
+    // позиции $remove и пишем в начало, поэтому непрочитанное не затирается. Строки,
+    // которые nginx/xray успеют дописать во время перезаписи, могут потеряться — как и
+    // при обычной очистке лога. Перезапись без O_APPEND, в отличие от писателей.
+    protected function trimLogPrefix(string $path, int $remove): bool
+    {
+        $size = (int) @filesize($path);
+        if ($remove <= 0) {
+            return true;
+        }
+        if ($remove >= $size) {
+            return @file_put_contents($path, '') !== false;
+        }
+        $fh = @fopen($path, 'r+b');
+        if (!$fh) {
+            return false;
+        }
+        $read  = $remove;
+        $write = 0;
+        $ok    = true;
+        while ($read < $size) {
+            if (fseek($fh, $read) !== 0) {
+                $ok = false;
+                break;
+            }
+            $buf = fread($fh, 1048576);
+            if ($buf === false) {
+                $ok = false;
+                break;
+            }
+            if ($buf === '') {
+                break;
+            }
+            if (fseek($fh, $write) !== 0 || fwrite($fh, $buf) !== strlen($buf)) {
+                $ok = false;
+                break;
+            }
+            $read  += strlen($buf);
+            $write += strlen($buf);
+        }
+        fflush($fh);
+        // обрезаем хвост, который остался после сдвига. При ошибке файл не трогаем —
+        // следующая ротация попробует ещё раз, чем терять оставшиеся строки
+        if ($ok) {
+            ftruncate($fh, $write);
+        }
+        fclose($fh);
+        return $ok;
+    }
+
+    // диалог настройки ротации: спрашиваем срок хранения в днях (0 — выключить)
+    public function logRotate()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} " . $this->i18n('log rotation prompt'),
+            $this->input['message_id'],
+            reply: $this->i18n('log rotation prompt'),
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message'  => $this->input['message_id'],
+            'start_callback' => $this->input['callback_id'],
+            'callback'       => 'setLogRotate',
+            'args'           => [],
+        ];
+    }
+
+    public function setLogRotate($text)
+    {
+        $text = trim((string) $text);
+        if (!preg_match('~^\d+$~', $text)) {
+            $this->send($this->input['chat'], $this->i18n('wrong format'), $this->input['message_id']);
+            sleep(2);
+            $this->logs();
+            return;
+        }
+        // 0 — выключить ротацию, иначе сколько дней хранить (больше 10 лет не нужно)
+        $days = min((int) $text, 3650);
+        // log_rotate — ключ старой версии (лимит в МБ), больше не используется
+        $this->patchPacConf(['log_keep_days' => $days > 0 ? $days : null, 'log_rotate' => null]);
+        // применяем сразу: старые записи могли уже выйти за новый срок
+        $this->rotateLogs();
         $this->logs();
     }
 
