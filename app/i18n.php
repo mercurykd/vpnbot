@@ -541,6 +541,10 @@ $i = [
         'en' => 'invalid hosts: need "domain ip" pairs, ip must be IPv4/IPv6',
         'ru' => 'некорректные hosts: нужны пары "домен ip", ip должен быть IPv4/IPv6',
     ],
+    'default fingerprint'  => [
+        'en' => 'config',
+        'ru' => 'конфиг',
+    ],
     'fingerprints'  => [
         'en' => 'fingerprints',
         'ru' => 'отпечатки',
@@ -550,8 +554,8 @@ $i = [
         'ru' => 'стандартный набор uTLS: добавьте/удалите пункты, чтобы использовать свои',
     ],
     'fingerprints note'  => [
-        'en' => "fingerprint buttons in the vless menu cycle through this list for each core: v2ray (xray/v2rayng), sing-box, mihomo. values are uTLS names: chrome, firefox, safari, ios, android, edge, 360, qq, random, randomized (xray/sing-box also accept random/randomized); vless:// links use the v2ray value.",
-        'ru' => "кнопки fingerprint в меню vless переключают значение по этому списку для каждого ядра: v2ray (xray/v2rayng), sing-box, mihomo. значения — имена uTLS: chrome, firefox, safari, ios, android, edge, 360, qq, random, randomized (xray/sing-box понимают random/randomized); в vless:// ссылках используется значение v2ray.",
+        'en' => "fingerprint buttons in the vless menu cycle through this list for each core: v2ray (xray/v2rayng), sing-box, mihomo. values are uTLS names: chrome, firefox, safari, ios, android, edge, 360, qq, random, randomized (xray/sing-box also accept random/randomized, mihomo knows chrome/firefox/safari/ios/random). \"config\" (default) means the panel does not set the fingerprint: the template value (config/*.json or your own) stays as is and vless:// links get no fp parameter; with an explicit choice links use the v2ray value.",
+        'ru' => "кнопки fingerprint в меню vless переключают значение по этому списку для каждого ядра: v2ray (xray/v2rayng), sing-box, mihomo. значения — имена uTLS: chrome, firefox, safari, ios, android, edge, 360, qq, random, randomized (xray/sing-box понимают random/randomized, mihomo — chrome/firefox/safari/ios/random). «конфиг» (по умолчанию) — панель не подставляет отпечаток: остаётся значение из шаблона (config/*.json или свой), в vless:// ссылке параметр fp не появляется; при явном выборе в ссылку идёт значение v2ray.",
     ],
     'enter fingerprints'  => [
         'en' => 'list fingerprints separated by commas',

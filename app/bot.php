@@ -9385,8 +9385,10 @@ DNS-over-HTTPS with IP:
         $domain = $this->getDomain($pac['transport'] != 'Reality');
         $scheme = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
         $hash   = $this->getHashBot();
-        // ссылка не привязана к ядру: отпечаток берём из настройки v2ray (в меню он же)
-        $fp     = $this->fingerprint('v2ray', $pac);
+        // ссылка не привязана к ядру: отпечаток берём из настройки v2ray; пусто —
+        // параметр fp не ставим, клиент применит свой дефолт/значение из конфига
+        $fp      = $this->fingerprint('v2ray', $pac);
+        $fpParam = $fp !== '' ? "&fp=$fp" : '';
         $si     = "$scheme://{$domain}/pac$hash/" . base64_encode(serialize([
             'h' => $hash,
             't' => 'si',
@@ -9410,7 +9412,7 @@ DNS-over-HTTPS with IP:
                         $link = "vless://{$c['inbounds'][0]['settings']['clients'][$i]['id']}@$domain:443"
                                     . "?security=reality"
                                     . "&sni={$c['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0]}"
-                                    . "&fp=$fp&pbk={$pac['xray']}"
+                                    . $fpParam . "&pbk={$pac['xray']}"
                                     . "&sid={$c['inbounds'][0]['streamSettings']['realitySettings']['shortIds'][0]}"
                                     . "&support-x25519mlkem768=true"
                                     . "&type=tcp"
@@ -9428,7 +9430,7 @@ DNS-over-HTTPS with IP:
                                     . "&mode=packet-up"
                                     . "&extra=%7B%22xmux%22%3A%7B%22cMaxReuseTimes%22%3A0%2C%22maxConcurrency%22%3A%2216-32%22%2C%22maxConnections%22%3A0%2C%22hKeepAlivePeriod%22%3A0%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%7D%2C%22headers%22%3A%7B%7D%2C%22noGRPCHeader%22%3Afalse%2C%22xPaddingBytes%22%3A%22100-1000%22%2C%22scMaxEachPostBytes%22%3A1000000%2C%22scMinPostsIntervalMs%22%3A30%2C%22scStreamUpServerSecs%22%3A%2220-80%22%7D"
                                     . "&sni=$domain"
-                                    . "&fp=$fp"
+                                    . $fpParam
                                     . "&alpn=h2"
                                     . "#{$c['inbounds'][0]['settings']['clients'][$i]['email']}";
                         break;
@@ -9439,7 +9441,7 @@ DNS-over-HTTPS with IP:
                                     . "&path=%2Fws$hash"
                                     . "&security=tls"
                                     . "&sni=$domain"
-                                    . "&fp=$fp"
+                                    . $fpParam
                                     . "&type=ws"
                                     . "#{$c['inbounds'][0]['settings']['clients'][$i]['email']}";
                         break;
@@ -10407,15 +10409,15 @@ DNS-over-HTTPS with IP:
         // отпечаток uTLS: кнопки-цикл под каждым ядром в одной строке (значения из vless -> fingerprints)
         $data[] = [
             [
-                'text'          => 'v2ray: ' . $this->fingerprint('v2ray', $p),
+                'text'          => 'v2ray: ' . ($this->fingerprint('v2ray', $p) ?: $this->i18n('default fingerprint')),
                 'callback_data' => '/fingerprint v2ray',
             ],
             [
-                'text'          => 'sing-box: ' . $this->fingerprint('sing', $p),
+                'text'          => 'sing-box: ' . ($this->fingerprint('sing', $p) ?: $this->i18n('default fingerprint')),
                 'callback_data' => '/fingerprint sing',
             ],
             [
-                'text'          => 'mihomo: ' . $this->fingerprint('clash', $p),
+                'text'          => 'mihomo: ' . ($this->fingerprint('clash', $p) ?: $this->i18n('default fingerprint')),
                 'callback_data' => '/fingerprint clash',
             ],
         ];
@@ -12041,27 +12043,32 @@ DNS-over-HTTPS with IP:
         return $list ?: ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'];
     }
 
-    // текущий отпечаток ядра; ключи совпадают с типами подписок: v2ray | sing | clash.
-    // Значение не из списка (например пункт удалили) — берём первый пункт списка
+    // выбранный отпечаток ядра (типы как у подписок: v2ray | sing | clash) или ''.
+    // Пустое значение = «не трогать конфиг»: ничего не задано или пункт удалили —
+    // панель оставляет отпечаток из шаблона (config/*.json или пользовательского)
     public function fingerprint(string $type, ?array $pac = null): string
     {
-        $pac  = $pac ?? $this->getPacConf();
-        $list = $this->fingerprints($pac);
-        $val  = (string) ($pac['fingerprint'][$type] ?? '');
-        return in_array($val, $list, true) ? $val : ($list[0] ?? 'chrome');
+        $pac = $pac ?? $this->getPacConf();
+        $val = (string) ($pac['fingerprint'][$type] ?? '');
+        return in_array($val, $this->fingerprints($pac), true) ? $val : '';
     }
 
-    // кнопка-цикл под ядром: следующий отпечаток из списка
+    // кнопка-цикл под ядром: «конфиг» (не трогать) -> список отпечатков -> «конфиг»
     public function fingerprintNext(string $type)
     {
         if (!in_array($type, ['v2ray', 'sing', 'clash'], true)) {
             return;
         }
         $pac  = $this->getPacConf();
-        $list = $this->fingerprints($pac);
+        $opts = array_merge([''], $this->fingerprints($pac));
         $cur  = $this->fingerprint($type, $pac);
-        $i    = array_search($cur, $list, true);
-        $pac['fingerprint'][$type] = $list[($i === false ? 0 : $i + 1) % max(1, count($list))];
+        $i    = array_search($cur, $opts, true);
+        $next = $opts[($i === false ? 0 : $i + 1) % max(1, count($opts))];
+        if ($next === '') {
+            unset($pac['fingerprint'][$type]);
+        } else {
+            $pac['fingerprint'][$type] = $next;
+        }
         $this->setPacConf($pac);
         $this->xray();
     }
@@ -13205,19 +13212,29 @@ DNS-over-HTTPS with IP:
                     'id'         => '~uid~',
                     'encryption' => 'none',
                 ];
+                // отпечаток из настроек vless; пусто = не трогаем конфиг и берём то,
+                // что было в шаблоне (поведение до появления настройки)
                 $fingerprint = $this->fingerprint('v2ray', $pac);
+                if ($fingerprint === '') {
+                    $fingerprint = (string) ($c['outbounds'][$index]['streamSettings']['realitySettings']['fingerprint']
+                        ?? $c['outbounds'][$index]['streamSettings']['tlsSettings']['fingerprint']
+                        ?? '');
+                }
                 switch ($pac['transport']) {
                     case 'Reality':
                         $c['outbounds'][$index]['settings']['vnext'][0]['users'][0]["flow"] = "xtls-rprx-vision";
-                        $c['outbounds'][$index]['streamSettings']                           = [
+                        $realitySettings = [
+                            "serverName" => '~server_name~',
+                            "publicKey"  => '~public_key~',
+                            "shortId"    => '~short_id~',
+                        ];
+                        if ($fingerprint !== '') {
+                            $realitySettings['fingerprint'] = $fingerprint;
+                        }
+                        $c['outbounds'][$index]['streamSettings'] = [
                             "network"         => "tcp",
                             "security"        => "reality",
-                            "realitySettings" => [
-                                "serverName"  => '~server_name~',
-                                "fingerprint" => $fingerprint,
-                                "publicKey"   => '~public_key~',
-                                "shortId"     => '~short_id~',
-                            ]
+                            "realitySettings" => $realitySettings,
                         ];
                         $c['outbounds'][$index]['mux'] = [
                             "enabled"     => false,
@@ -13251,13 +13268,12 @@ DNS-over-HTTPS with IP:
                                 ]
                             ],
 
-                            "tlsSettings" => [
+                            "tlsSettings" => array_merge([
                                 "allowInsecure" => false,
                                 "alpn"          => ["h2", "http/1.1"],
-                                "fingerprint"   => $fingerprint,
                                 "serverName"    => "~domain~",
                                 "show"          => false
-                            ]
+                            ], $fingerprint !== '' ? ["fingerprint" => $fingerprint] : [])
                         ];
                         unset($c['outbounds'][$index]['mux']);
                         break;
@@ -13269,11 +13285,10 @@ DNS-over-HTTPS with IP:
                             "wsSettings" => [
                                 "path" => "/ws$hash?ed=2560"
                             ],
-                            "tlsSettings" => [
+                            "tlsSettings" => array_merge([
                                 "allowInsecure" => false,
                                 "serverName"    => '~domain~',
-                                "fingerprint"   => $fingerprint
-                            ]
+                            ], $fingerprint !== '' ? ["fingerprint" => $fingerprint] : [])
                         ];
                         unset($c['outbounds'][$index]['mux']);
                         break;
@@ -13338,20 +13353,28 @@ DNS-over-HTTPS with IP:
                         $c['outbounds'][$index]['tls']['server_name'] = '~domain~';
                         break;
                 }
-                // отпечаток uTLS из настроек vless (кнопка-цикл sing-box); у шаблона он
-                // мог быть зашит, а для xhttp-ветки tls собирается с нуля — ставим всегда
-                if (!empty($c['outbounds'][$index]['tls']['enabled'])) {
+                // отпечаток uTLS из настроек vless (кнопка-цикл sing-box); пусто = не
+                // трогаем конфиг: utls остаётся таким, каким пришёл из шаблона
+                $fpSing = $this->fingerprint('sing', $pac);
+                if ($fpSing !== '' && !empty($c['outbounds'][$index]['tls']['enabled'])) {
                     $c['outbounds'][$index]['tls']['utls'] = [
                         'enabled'     => true,
-                        'fingerprint' => $this->fingerprint('sing', $pac),
+                        'fingerprint' => $fpSing,
                     ];
                 }
                 break;
             case 'cl':
+                // mihomo удалил global-client-fingerprint (ядро пишет в лог
+                // "The `global-client-fingerprint` configuration is removed"):
+                // отпечаток задаётся только у прокси; старые шаблоны чистим здесь
+                unset($c['global-client-fingerprint']);
                 $c['proxies'][$index]['server'] = '~domain~';
                 $c['proxies'][$index]['uuid']   = '~uid~';
-                // отпечаток uTLS из настроек vless (кнопка-цикл mihomo)
-                $c['proxies'][$index]['client-fingerprint'] = $this->fingerprint('clash', $pac);
+                // отпечаток uTLS из настроек vless (кнопка-цикл mihomo); пусто = не трогаем
+                $fpClash = $this->fingerprint('clash', $pac);
+                if ($fpClash !== '') {
+                    $c['proxies'][$index]['client-fingerprint'] = $fpClash;
+                }
                 switch (true) {
                     case $pac['transport'] == 'Reality':
                         unset($c['proxies'][$index]["ws-opts"]);
