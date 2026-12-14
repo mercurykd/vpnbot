@@ -573,9 +573,17 @@ $i = [
         'en' => "warp on/off stops the server tunnel and its socks proxy: while it is off nothing goes out through the server IP. applied in a few seconds, the flag lives in pac.json (warpoff).",
         'ru' => "warp вкл/выкл снимает серверный туннель и его socks-прокси: пока выключено, трафик не уходит через реальный IP сервера. применяется за пару секунд, флаг хранится в pac.json (warpoff).",
     ],
+    'new account'  => [
+        'en' => 'new account',
+        'ru' => 'новый аккаунт',
+    ],
+    'warp new note'  => [
+        'en' => "create a new free WARP account? the current one is moved to .bak (not deleted); the license key is not transferred — apply it again with set key.",
+        'ru' => "создать новый free-аккаунт WARP? текущий уйдёт в .bak (не удаляется); лицензия не переносится — примените ключ заново через set key.",
+    ],
     'warp key note'  => [
-        'en' => "set key binds the license to the current registration (no re-registration) and reconnects the tunnel; empty input creates a new free account. if the trace still shows warp=on instead of warp=plus, Cloudflare cannot upgrade this account (wgcf#85) — send an empty key to make a new one.",
-        'ru' => "set key привязывает ключ к текущей регистрации (без пересоздания аккаунта) и переподключает туннель; пустой ввод создаёт новый free-аккаунт. если в трейсе всё ещё warp=on вместо warp=plus, Cloudflare не апгрейдит этот аккаунт (wgcf#85) — отправьте пустой ключ, чтобы создать новый.",
+        'en' => "set key binds the license to the current registration (no re-registration) and reconnects the tunnel. if the trace still shows warp=on instead of warp=plus, Cloudflare cannot upgrade this account (wgcf#85) — press \"new account\" (the old one is kept in .bak) and set the key again.",
+        'ru' => "set key привязывает ключ к текущей регистрации (без пересоздания аккаунта) и переподключает туннель. если в трейсе всё ещё warp=on вместо warp=plus, Cloudflare не апгрейдит этот аккаунт (wgcf#85) — нажмите «новый аккаунт» (старый останется в .bak) и примените ключ заново.",
     ],
     'warp generator'  => [
         'en' => 'warp generator',

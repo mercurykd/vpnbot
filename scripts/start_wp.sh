@@ -28,6 +28,17 @@ PAC="/config/pac.json"
 SOCKS_PORT="${SOCKS_PORT:-1080}"
 WARP_IFACE="wgcf-profile-v4"
 WARP_TRACE="https://1.1.1.1/cdn-cgi/trace"
+# WARP-эндпоинты. Официальный «универсальный» адрес — домен engage.cloudflareclient.com
+# (его и пишет wgcf в профиль), но резолвится он в один IP из anycast-пула, поэтому для
+# перебора нужен и список адресов. Домен резолвится при старте и его IPv4 добавляется в
+# пул автоматически (см. ниже) — если Cloudflare сменит адреса, править код не придётся.
+# Список можно переопределить переменной окружения — например, чтобы проверить другой
+# порт: WARP_ENDPOINTS="162.159.192.1:500 188.114.96.1:500" (тогда домен не добавляется)
+WARP_HOST="${WARP_HOST:-engage.cloudflareclient.com}"
+WARP_PORT="${WARP_PORT:-2408}"
+WARP_ENDPOINTS_ENV="$WARP_ENDPOINTS"
+WARP_ENDPOINTS="${WARP_ENDPOINTS:-162.159.192.1:2408 162.159.193.1:2408 162.159.204.1:2408 188.114.96.1:2408 188.114.97.1:2408 188.114.98.1:2408 188.114.99.1:2408}"
+EP_FILE="$WGCF_DIR/.endpoint"
 PERIOD=3
 
 log() {
@@ -63,10 +74,104 @@ license_pending() {
     [ -n "$key" ] && [ "$key" != "$applied" ]
 }
 
-# IPv4-only копия профиля: убираем IPv6-адрес и IPv6 в AllowedIPs
+# IPv4-адрес хоста: wg резолвит Endpoint сам и может выбрать AAAA (IPv6 в контейнере
+# нет — handshake молча не проходит). getent есть не везде, поэтому nslookup/ping как fallback
+resolve_v4() {
+    local host out
+    host="$1"
+    if command -v getent >/dev/null 2>&1; then
+        out=$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR==1{print $1}')
+        [ -n "$out" ] && {
+            printf '%s' "$out"
+            return 0
+        }
+    fi
+    out=$(nslookup "$host" 2>/dev/null | awk '/^Address: [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/{print $2; exit}')
+    [ -n "$out" ] && {
+        printf '%s' "$out"
+        return 0
+    }
+    out=$(ping -c1 -W2 "$host" 2>/dev/null | sed -n 's/.*(\([0-9][0-9.]*\)).*/\1/p' | head -1)
+    [ -n "$out" ] && printf '%s' "$out"
+}
+
+# следующий endpoint из списка: отдельные IP могут быть недоступны с конкретного хостера
+rotate_endpoint() {
+    local cur i n ep
+    cur=$(sed -n 's/^Endpoint[[:space:]]*=[[:space:]]*//p' "$WGCF_V4" 2>/dev/null | head -1)
+    i=$(cat "$EP_FILE" 2>/dev/null || echo 0)
+    case "$i" in '' | *[!0-9]*) i=0 ;; esac
+    set -- $WARP_ENDPOINTS
+    n=$#
+    [ "$n" -gt 0 ] || return 1
+    i=$(((i + 1) % n))
+    printf '%s' "$i" > "$EP_FILE"
+    eval "ep=\${$((i + 1))}"
+    [ -n "$ep" ] || return 1
+    sed -i "s|^Endpoint[[:space:]]*=.*|Endpoint = $ep|" "$WGCF_V4"
+    log "switching WARP endpoint: $cur -> $ep"
+}
+
+# IPv4-only копия профиля. wgcf (2.3+) пишет адрес и AllowedIPs одной строкой через
+# запятую — `Address = 172.16.0.2/32, 2606:4700:110:.../128` и
+# `AllowedIPs = 0.0.0.0/0, ::/0`, — поэтому строку нельзя выкидывать целиком (как делал
+# прежний `grep -v '.*:'`): он удалял и Address, и AllowedIPs, wg-quick поднимал интерфейс
+# без адреса и без маршрута в туннель, и трафик шёл мимо WARP. Оставляем только IPv4-части.
+# DNS не переносим: wg-quick в контейнере не может править /etc/resolv.conf.
 v4_profile() {
-    (umask 077; grep -v -e '^Address[[:space:]]*=.*:' -e '^AllowedIPs[[:space:]]*=.*::' "$WGCF_CONF" > "$WGCF_V4") || return 1
-    [ -s "$WGCF_V4" ]
+    local ep host port ip
+    (umask 077; awk -F'=' '
+        /^[[:space:]]*(Address|AllowedIPs)[[:space:]]*=/ {
+            v4 = ""
+            n = split($2, items, ",")
+            for (i = 1; i <= n; i++) {
+                item = items[i]
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", item)
+                if (item != "" && item !~ /:/) v4 = (v4 == "" ? item : v4 ", " item)
+            }
+            if (v4 != "") {
+                k = $1
+                gsub(/[[:space:]]+$/, "", k)
+                print k " = " v4
+            }
+            next
+        }
+        /^[[:space:]]*DNS[[:space:]]*=/ { next }
+        { print }
+    ' "$WGCF_CONF" > "$WGCF_V4") || return 1
+    [ -s "$WGCF_V4" ] || return 1
+    ep=$(sed -n 's/^Endpoint[[:space:]]*=[[:space:]]*//p' "$WGCF_V4" | head -1)
+    if [ -n "$ep" ]; then
+        port=${ep##*:}
+        host=${ep%:*}
+        case "$host" in
+            *[!0-9.]*)
+                ip=$(resolve_v4 "$host")
+                if [ -n "$ip" ]; then
+                    sed -i "s|^Endpoint[[:space:]]*=.*|Endpoint = $ip:$port|" "$WGCF_V4"
+                    log "endpoint: $host -> $ip:$port"
+                else
+                    log "WARNING: cannot resolve $host to IPv4, keeping the hostname"
+                fi
+                ;;
+        esac
+    fi
+    # PersistentKeepalive нужен, чтобы WG сам начинал handshake (без трафика он молчит,
+    # а проверка живости ждёт handshake) и чтобы docker-NAT не терял сессию; в профиле
+    # wgcf [Peer] — последняя секция, поэтому строка просто дописывается в конец
+    if ! grep -q '^PersistentKeepalive' "$WGCF_V4"; then
+        printf 'PersistentKeepalive = 25\n' >> "$WGCF_V4"
+    fi
+    # профиль мог быть прочитан в момент, когда его пересоздавали (bot set key / wgcf):
+    # wg-quick без Address и AllowedIPs поднимает интерфейс без адреса и без маршрутов,
+    # ошибки не возвращает, и туннель «есть», но handshake не идёт — такой профиль
+    # в работу не отдаём, соберём заново через минуту
+    if ! grep -q '^Address[[:space:]]*=' "$WGCF_V4" || ! grep -q '^AllowedIPs[[:space:]]*=' "$WGCF_V4"; then
+        log "WARNING: profile is incomplete (Address/AllowedIPs missing), rebuilding later"
+        rm -f "$WGCF_V4"
+        return 1
+    fi
+    return 0
 }
 
 # аккаунт и профиль: без пересоздания существующей регистрации, без падений контейнера
@@ -86,8 +191,14 @@ ensure_profile() {
     key=$(pac_get '.warp')
     if [ -n "$key" ] && [ "$key" != "$(cat "$LICENSE_FILE" 2>/dev/null || true)" ]; then
         log "applying license key to the current registration..."
-        # --license-key привязывает текущее устройство к подписке, аккаунт не пересоздаётся
-        if timeout 60 wgcf update --license-key "$key"; then
+        # wgcf 2.2.22 (в образе) не знает `update --license-key`: ключ кладём в
+        # wgcf-account.toml, update сам привязывает устройство к лицензии
+        if grep -q '^license_key' "$WGCF_TOML" 2>/dev/null; then
+            sed -i "s|^license_key.*|license_key = \"$key\"|" "$WGCF_TOML"
+        else
+            printf 'license_key = "%s"\n' "$key" >> "$WGCF_TOML"
+        fi
+        if timeout 60 wgcf update; then
             printf '%s' "$key" > "$LICENSE_FILE"
         else
             log "WARNING: license key not applied (Cloudflare error), keeping current profile"
@@ -132,6 +243,13 @@ tunnel_up() {
         return 1
     fi
     printf '%s\n' "$out" | grep -v 'skip sysctl'
+    # wg-quick возвращает успех и на «пустом» профиле (был прочитан недописанным):
+    # интерфейс поднялся, адреса и маршрутов нет, handshake молча не идёт — проверяем
+    if [ -z "$(iface_ip "$WARP_IFACE")" ]; then
+        log "WARNING: $WARP_IFACE came up without an address, treating as failure"
+        tunnel_down
+        return 1
+    fi
     return 0
 }
 
@@ -156,6 +274,37 @@ fetch_trace() {
     else
         wget -q -O - -T 8 "$WARP_TRACE"
     fi
+}
+
+# живость WARP = trace отдаёт warp=on|plus. Одного handshake мало: туннель может быть
+# поднят, а egress не работать (тогда socks поднимать нельзя — трафик уйдёт напрямую).
+# Проверяем не чаще TRACE_PERIOD секунд, чтобы не дёргать сеть на каждом тике
+TRACE_OK=0
+TRACE_TIME=0
+TRACE_PERIOD=30
+TRACE_INFO=""
+
+egress_ok() {
+    local now trace
+    now=$(date +%s)
+    if [ $((now - TRACE_TIME)) -lt "$TRACE_PERIOD" ]; then
+        [ "$TRACE_OK" = "1" ]
+        return
+    fi
+    TRACE_TIME=$now
+    trace=$(fetch_trace || true)
+    if printf '%s' "$trace" | grep -qE 'warp=(on|plus)'; then
+        TRACE_OK=1
+        TRACE_INFO=$(printf '%s' "$trace" | grep -E '^(ip|loc|warp)=' | tr '\n' ' ')
+        log "egress OK: $TRACE_INFO"
+        return 0
+    fi
+    if [ "$TRACE_OK" = "1" ]; then
+        log "WARNING: WARP egress lost (trace: $(printf '%s' "$trace" | grep -E '^warp=' || echo 'no answer'))"
+    fi
+    TRACE_OK=0
+    TRACE_INFO=""
+    return 1
 }
 
 MS_PID=""
@@ -207,7 +356,26 @@ PROFILE_HASH=""
 LAST_PROFILE_TRY=0
 LAST_UP_TRY=0
 UNHEALTHY=0
-TRACE_DONE=0
+# сколько раз подряд переключили эндпоинт без handshake, и пауза между попытками:
+# если молчат все эндпоинты подряд, дёргать сеть каждую минуту бессмысленно
+ROTATIONS=0
+UP_WAIT=60
+
+# живой адрес официального домена WARP добавляем в пул первым: anycast-пул Cloudflare
+# меняется, а зашитые адреса могут устареть; при своём WARP_ENDPOINTS список не трогаем
+if [ -z "$WARP_ENDPOINTS_ENV" ]; then
+    WARP_DNS_IP=$(resolve_v4 "$WARP_HOST")
+    if [ -n "$WARP_DNS_IP" ]; then
+        case " $WARP_ENDPOINTS " in
+            *" $WARP_DNS_IP:$WARP_PORT "*) ;;
+            *) WARP_ENDPOINTS="$WARP_DNS_IP:$WARP_PORT $WARP_ENDPOINTS" ;;
+        esac
+    else
+        log "WARNING: cannot resolve $WARP_HOST, using the built-in endpoint list only"
+    fi
+fi
+EP_COUNT=$(set -- $WARP_ENDPOINTS; echo $#)
+log "endpoint pool: $WARP_ENDPOINTS"
 
 while :; do
     now=$(date +%s)
@@ -219,6 +387,10 @@ while :; do
             tunnel_down
             STATE="down"
             LAST_UP_TRY=0 # чтобы включение из меню поднимало туннель сразу
+            ROTATIONS=0
+            UP_WAIT=60
+            TRACE_OK=0
+            TRACE_TIME=0
         fi
         sleep "$PERIOD"
         continue
@@ -236,7 +408,13 @@ while :; do
     fi
 
     if [ "$busy" = "0" ]; then
-        if [ ! -s "$WGCF_V4" ] || license_pending; then
+        # профиль нужен заново, если его нет, если он остался «пустым» от прежней версии
+        # (без Address/AllowedIPs — туннель поднимался без адреса и маршрута), если ждёт
+        # ключ, или если wgcf перегенерировал исходный профиль (set key / новый аккаунт)
+        if [ ! -s "$WGCF_V4" ] || license_pending \
+            || ! grep -q '^Address[[:space:]]*=' "$WGCF_V4" 2>/dev/null \
+            || ! grep -q '^AllowedIPs[[:space:]]*=' "$WGCF_V4" 2>/dev/null \
+            || { [ -s "$WGCF_CONF" ] && [ "$WGCF_CONF" -nt "$WGCF_V4" ]; }; then
             if [ $((now - LAST_PROFILE_TRY)) -ge 60 ]; then
                 LAST_PROFILE_TRY=$now
                 ensure_profile || true
@@ -251,6 +429,8 @@ while :; do
                 tunnel_down
                 STATE="down"
                 LAST_UP_TRY=0 # новый профиль поднимаем сразу, а не через минуту
+                ROTATIONS=0
+                UP_WAIT=60
             fi
             PROFILE_HASH="$new_hash"
         fi
@@ -262,42 +442,73 @@ while :; do
             tunnel_down
             STATE="down"
             LAST_UP_TRY=0
+            # после set key / нового аккаунта перебираем эндпоинты заново и сразу
+            ROTATIONS=0
+            UP_WAIT=60
+            # профиль мог быть пересоздан ботом — ipv4-копию собираем сразу, а не через минуту
+            LAST_PROFILE_TRY=0
         fi
     fi
 
-    if [ "$busy" = "0" ] && [ "$STATE" != "up" ] && [ -s "$WGCF_V4" ] && [ $((now - LAST_UP_TRY)) -ge 60 ]; then
+    if [ "$busy" = "0" ] && [ "$STATE" != "up" ] && [ -s "$WGCF_V4" ] && [ $((now - LAST_UP_TRY)) -ge "$UP_WAIT" ]; then
         LAST_UP_TRY=$now
         microsocks_stop
         if tunnel_up; then
             STATE="up"
             UNHEALTHY=0
-            TRACE_DONE=0
+            # сразу проверяем egress: socks поднимется только при warp=on|plus
+            TRACE_OK=0
+            TRACE_TIME=0
         fi
     fi
 
     if [ "$STATE" = "up" ]; then
         if healthy; then
-            UNHEALTHY=0
-            microsocks_start
-            if [ "$TRACE_DONE" = "0" ]; then
-                TRACE_DONE=1
-                trace=$(fetch_trace || true)
-                if printf '%s' "$trace" | grep -qE 'warp=(on|plus)'; then
-                    log "egress OK: $(printf '%s' "$trace" | grep -E '^(ip|loc|warp)=' | tr '\n' ' ')"
-                else
-                    log "WARNING: no IPv4 egress through WARP (endpoint blocked or handshake failed)"
+            # handshake есть — эндпоинт рабочий, счётчик неудач сбрасываем
+            ROTATIONS=0
+            UP_WAIT=60
+            if egress_ok; then
+                UNHEALTHY=0
+                microsocks_start
+            else
+                # туннель есть, но warp=off/no answer: socks не поднимаем, чтобы трафик
+                # «в warp» не ушёл напрямую; после нескольких проверок переподключаемся
+                microsocks_stop
+                UNHEALTHY=$((UNHEALTHY + 1))
+                if [ "$UNHEALTHY" -ge 5 ]; then
+                    log "no WARP egress (trace warp=off) for ~$((UNHEALTHY * PERIOD))s: reconnect"
+                    tunnel_down
+                    STATE="down"
+                    UNHEALTHY=0
+                    TRACE_OK=0
+                    TRACE_TIME=0
                 fi
             fi
         else
-            # туннель есть, но рукопожатия нет: socks не поднимаем, чтобы трафик
-            # «в warp» не ушёл напрямую; после нескольких попыток переподключаемся
+            # туннель есть, но рукопожатия нет — тоже не живой
             microsocks_stop
             UNHEALTHY=$((UNHEALTHY + 1))
             if [ "$UNHEALTHY" -ge 5 ]; then
                 log "no handshake for ~$((UNHEALTHY * PERIOD))s: reconnect"
+                # диагностика: endpoint и трафик wg (0 B received = ответов от WARP нет)
+                log "diagnostics: profile endpoint=$(sed -n 's/^Endpoint[[:space:]]*=[[:space:]]*//p' "$WGCF_V4" 2>/dev/null | head -1); $(wg show 2>/dev/null | grep -E 'endpoint:|transfer:|latest handshake' | tr '\n' ' ')"
+                rotate_endpoint
+                ROTATIONS=$((ROTATIONS + 1))
+                # полный круг по всем эндпоинтам без handshake: ответов от WARP нет вообще
+                # (в диагностике `transfer: 0 B received`), т.е. дело не в аккаунте и не в
+                # ключе, а в сети — режем перебор, чтобы не спамить в лог каждую минуту
+                if [ "$ROTATIONS" -ge "$EP_COUNT" ] && [ "$UP_WAIT" -lt 180 ]; then
+                    log "WARNING: no handshake on any of $EP_COUNT WARP endpoints: wg sends and gets nothing back, so UDP 2408 is most likely filtered by the provider (check on the host: tcpdump -ni any udp port 2408); continuing at a slower pace"
+                    UP_WAIT=180
+                elif [ "$ROTATIONS" -ge "$((EP_COUNT * 3))" ] && [ "$UP_WAIT" -lt 300 ]; then
+                    log "WARNING: WARP is still unreachable after $ROTATIONS endpoint switches; next attempts every 300s"
+                    UP_WAIT=300
+                fi
                 tunnel_down
                 STATE="down"
                 UNHEALTHY=0
+                TRACE_OK=0
+                TRACE_TIME=0
             fi
         fi
     fi

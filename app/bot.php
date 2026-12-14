@@ -769,6 +769,12 @@ class Bot
             case preg_match('~^/warpPlus$~', $this->input['callback'], $m):
                 $this->warpPlus();
                 break;
+            case preg_match('~^/warpNew$~', $this->input['callback'], $m):
+                $this->warpNew();
+                break;
+            case preg_match('~^/warpNewYes$~', $this->input['callback'], $m):
+                $this->warpNewYes();
+                break;
             case preg_match('~^/xray(?: (\d+))?$~', $this->input['callback'], $m):
                 $this->xray(($m[1] ?? 0) ?: 0);
                 break;
@@ -10606,6 +10612,39 @@ DNS-over-HTTPS with IP:
         );
     }
 
+    // новый free-аккаунт WARP: в Telegram пустое сообщение не отправить, поэтому отдельная
+    // кнопка с подтверждением (старый аккаунт уходит в .bak, лицензия не переносится)
+    public function warpNew()
+    {
+        $text   = [];
+        $text[] = "Menu -> " . $this->i18n('warp') . ' -> ' . $this->i18n('new account');
+        $text[] = $this->i18n('warp new note');
+        $data   = [
+            [
+                [
+                    'text'          => $this->i18n('yes'),
+                    'callback_data' => "/warpNewYes",
+                ],
+                [
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => "/warp",
+                ],
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    public function warpNewYes()
+    {
+        // пустой ключ = ветка «новый аккаунт» в addWarpPlus (старый аккаунт остаётся в .bak)
+        $this->addWarpPlus('');
+    }
+
     public function warpPlus()
     {
         $r = $this->send(
@@ -10667,9 +10706,16 @@ DNS-over-HTTPS with IP:
             }
 
             if ($key !== '') {
-                // ключ привязывается к текущей регистрации (wgcf update --license-key):
-                // аккаунт и устройство не пересоздаются, при ошибке остаётся старый профиль
-                if (!$step('applying license key', 'cd /etc/warp && timeout 120 wgcf update --license-key ' . escapeshellarg($key), 'wp')) {
+                // wgcf 2.2.22 (в образе) не знает `update --license-key`: ключ пишем в
+                // wgcf-account.toml, update сам привязывает устройство к лицензии
+                $setKey = 'cd /etc/warp && if grep -q \'^license_key\' wgcf-account.toml 2>/dev/null; then '
+                    . 'sed -i ' . escapeshellarg('s|^license_key.*|license_key = "' . $key . '"|') . ' wgcf-account.toml; '
+                    . 'else echo ' . escapeshellarg('license_key = "' . $key . '"') . ' >> wgcf-account.toml; fi';
+                if (!$step('setting license key', $setKey, 'wp')) {
+                    $finish();
+                    return;
+                }
+                if (!$step('applying license key', 'cd /etc/warp && timeout 120 wgcf update', 'wp')) {
                     $finish();
                     return;
                 }
@@ -10692,8 +10738,12 @@ DNS-over-HTTPS with IP:
             }
 
             // профиль всегда IPv4-only (в меню так и написано): IPv6 на VPS обычно чёрный.
-            // DNS убираем: wg-quick в контейнере не может править /etc/resolv.conf
-            if (!$step('preparing ipv4 profile', "sed -i '/^DNS.*=/d' /etc/warp/wgcf-profile.conf; (umask 077; grep -v -e '^Address[[:space:]]*=.*:' -e '^AllowedIPs[[:space:]]*=.*::' /etc/warp/wgcf-profile.conf > /etc/warp/wgcf-profile-v4.conf)", 'wp')) {
+            // Сам ipv4-профиль собирает супервизор (start_wp.sh) из wgcf-profile.conf — здесь
+            // только снимаем DNS (wg-quick не может править resolv.conf) и убираем старую
+            // копию, чтобы она пересобралась. Раньше копия собиралась тут же через
+            // `grep -v '.*:'`, а wgcf 2.3+ пишет Address и AllowedIPs одной строкой вместе
+            // с IPv6 — в итоге профиль оставался вообще без адреса и без AllowedIPs
+            if (!$step('preparing ipv4 profile', "sed -i '/^DNS.*=/d' /etc/warp/wgcf-profile.conf; rm -f /etc/warp/wgcf-profile-v4.conf", 'wp')) {
                 $finish();
                 return;
             }
@@ -10898,6 +10948,10 @@ DNS-over-HTTPS with IP:
             [
                 'text'          => $this->i18n('set key'),
                 'callback_data' => "/warpPlus",
+            ],
+            [
+                'text'          => $this->i18n('new account'),
+                'callback_data' => "/warpNew",
             ],
         ];
         $data[] = [

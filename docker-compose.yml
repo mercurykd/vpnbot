@@ -222,7 +222,7 @@ services:
             - dnstt
             - hy
     wg:
-        image: mercurykd/vpnbot-wg:1.9
+        image: mercurykd/vpnbot-wg:1.10
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -259,7 +259,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     wg1:
-        image: mercurykd/vpnbot-wg:1.9
+        image: mercurykd/vpnbot-wg:1.10
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:
@@ -450,7 +450,7 @@ services:
         logging: *default-logging
         ulimits: *default-ulimits
     wp:
-        image: mercurykd/vpnbot-wg:1.9
+        image: mercurykd/vpnbot-wg:1.10
         build:
             dockerfile: dockerfile/wireguard.dockerfile
             args:

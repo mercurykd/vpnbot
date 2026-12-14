@@ -25,7 +25,7 @@ RUN wget -O /tmp/tun2socks.zip https://github.com/xjasonlyu/tun2socks/releases/d
     && mv /tmp/tun2socks-linux-amd64 /usr/bin/tun2socks \
     && chmod +x /usr/bin/tun2socks \
     && rm -rf /tmp/tun2socks* \
-    && wget -O /usr/bin/wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.22/wgcf_2.2.22_linux_amd64 \
+    && wget -O /usr/bin/wgcf https://github.com/ViRb3/wgcf/releases/download/v2.3.1/wgcf_2.3.1_linux_amd64 \
     && chmod +x /usr/bin/wgcf \
     && sed -i 's/sysctl -q net\.ipv4\.conf\.all\.src_valid_mark=1/echo "skip sysctl src_valid_mark"/' $(which wg-quick) \
     && rm -rf /root/.cache /tmp/* /var/cache/apk/*
