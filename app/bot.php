@@ -6959,9 +6959,12 @@ DNS-over-HTTPS with IP:
 
         [$data] = $this->listPac('tunpackage', $page, 'tunpackage');
         // готовый список российских приложений для tun.exclude-package
+        // ряд клавиатуры — массив кнопок, поэтому нужен ещё один уровень вложенности
         array_splice($data, 1, 0, [[
-            'text'          => $this->i18n('add') . ' ru-app-list',
-            'callback_data' => "/addRuAppList",
+            [
+                'text'          => $this->i18n('add') . ' ru-app-list',
+                'callback_data' => "/addRuAppList",
+            ],
         ]]);
         $data[] = [
             [

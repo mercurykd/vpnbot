@@ -1,3 +1,6 @@
+14.12.2026 v2.33.2
+- vless -> tun lists -> package: исправлена кнопка «добавить ru-app-list» — в inline_keyboard попадал объект кнопки вместо ряда, telegram отклонял editMessageText (400), из-за чего экран package не открывался
+
 14.12.2026 v2.33.1
 - логи: размер файлов в меню логов выводится через sizeFormat (29.79KB / 2.85MB) вместо сырых байт
 - vless -> tun lists -> package: кнопка «добавить ru-app-list» — тянет tun.exclude-package из legiz-ru/mihomo-rule-sets (other/ru-app-list-tun.yaml, сейчас 536 пакетов), добавляет отсутствующие пакеты, вручную выключенные не включает обратно, режим списка переключается в exclude (иначе список исключений работал бы наоборот); в экране package показывается текущий mode
