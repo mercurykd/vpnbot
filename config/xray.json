@@ -41,7 +41,17 @@
     "outbounds": [
         {
             "protocol": "freedom",
-            "tag": "direct"
+            "tag": "direct",
+            "settings": {
+                "finalRules": [
+                    {
+                        "action": "allow",
+                        "ip": [
+                            "10.10.0.0/23"
+                        ]
+                    }
+                ]
+            }
         },
         {
             "protocol": "blackhole",

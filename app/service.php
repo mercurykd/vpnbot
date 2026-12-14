@@ -15,9 +15,8 @@ $bot = new Bot($c['key'], $i);
 $bot->selfUpdate();
 $bot->ssPswdCheck();
 $bot->restartTG();
-if (!empty($bot->selfupdate)) {
-    $bot->offWarp();
-}
+// WARP здесь не трогаем: состояние (флаг warpoff) применяет start_wp.sh, а вызов offWarp()
+// при каждом self-update просто переключал бы WARP на противоположное значение
 $bot->dontshowcron = 1;
 $bot->sslip();
 $bot->adguardSync();

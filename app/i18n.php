@@ -541,6 +541,38 @@ $i = [
         'en' => 'invalid hosts: need "domain ip" pairs, ip must be IPv4/IPv6',
         'ru' => 'некорректные hosts: нужны пары "домен ip", ip должен быть IPv4/IPv6',
     ],
+    'fingerprints'  => [
+        'en' => 'fingerprints',
+        'ru' => 'отпечатки',
+    ],
+    'fingerprints default'  => [
+        'en' => 'standard uTLS set: add/delete items to use your own values',
+        'ru' => 'стандартный набор uTLS: добавьте/удалите пункты, чтобы использовать свои',
+    ],
+    'fingerprints note'  => [
+        'en' => "fingerprint buttons in the vless menu cycle through this list for each core: v2ray (xray/v2rayng), sing-box, mihomo. values are uTLS names: chrome, firefox, safari, ios, android, edge, 360, qq, random, randomized (xray/sing-box also accept random/randomized); vless:// links use the v2ray value.",
+        'ru' => "кнопки fingerprint в меню vless переключают значение по этому списку для каждого ядра: v2ray (xray/v2rayng), sing-box, mihomo. значения — имена uTLS: chrome, firefox, safari, ios, android, edge, 360, qq, random, randomized (xray/sing-box понимают random/randomized); в vless:// ссылках используется значение v2ray.",
+    ],
+    'enter fingerprints'  => [
+        'en' => 'list fingerprints separated by commas',
+        'ru' => 'перечислите отпечатки через запятую',
+    ],
+    'invalid fingerprints'  => [
+        'en' => 'invalid fingerprints: latin letters, digits, - and _ only (uTLS names like chrome, firefox, edge)',
+        'ru' => 'некорректные отпечатки: только латиница, цифры, - и _ (имена uTLS: chrome, firefox, edge)',
+    ],
+    'warp disabled'  => [
+        'en' => 'disabled (warpoff in pac.json)',
+        'ru' => 'выключен (warpoff в pac.json)',
+    ],
+    'warp toggle note'  => [
+        'en' => "warp on/off stops the server tunnel and its socks proxy: while it is off nothing goes out through the server IP. applied in a few seconds, the flag lives in pac.json (warpoff).",
+        'ru' => "warp вкл/выкл снимает серверный туннель и его socks-прокси: пока выключено, трафик не уходит через реальный IP сервера. применяется за пару секунд, флаг хранится в pac.json (warpoff).",
+    ],
+    'warp key note'  => [
+        'en' => "set key binds the license to the current registration (no re-registration) and reconnects the tunnel; empty input creates a new free account. if the trace still shows warp=on instead of warp=plus, Cloudflare cannot upgrade this account (wgcf#85) — send an empty key to make a new one.",
+        'ru' => "set key привязывает ключ к текущей регистрации (без пересоздания аккаунта) и переподключает туннель; пустой ввод создаёт новый free-аккаунт. если в трейсе всё ещё warp=on вместо warp=plus, Cloudflare не апгрейдит этот аккаунт (wgcf#85) — отправьте пустой ключ, чтобы создать новый.",
+    ],
     'warp generator'  => [
         'en' => 'warp generator',
         'ru' => 'генератор warp',

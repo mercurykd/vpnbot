@@ -40,6 +40,8 @@ class Bot
     public $extPending = [];
     // карта "ссылка внешнего аутбаунда => тег/имя в текущем конфиге" (для маршрутов по спискам)
     public $extTags = [];
+    // кеш трейса WARP: меню не ждёт сеть на каждый рендер, сбрасывается при warp on/off
+    public $warpTraceCache = [];
 
     public function __construct($key, $i18n)
     {
@@ -832,6 +834,21 @@ class Bot
                 break;
             case preg_match('~^/hostsClear$~', $this->input['callback'], $m):
                 $this->hostsClear();
+                break;
+            case preg_match('~^/fingerprint (v2ray|sing|clash)$~', $this->input['callback'], $m):
+                $this->fingerprintNext($m[1]);
+                break;
+            case preg_match('~^/xtlsfingerprints(?: (\d+))?$~', $this->input['callback'], $m):
+                $this->xtlsfingerprints(($m[1] ?? 0) ?: 0);
+                break;
+            case preg_match('~^/fingerprintAdd$~', $this->input['callback'], $m):
+                $this->fingerprintAdd();
+                break;
+            case preg_match('~^/fingerprintDel (\d+)(?: (\d+))?$~', $this->input['callback'], $m):
+                $this->fingerprintDel($m[1], ($m[2] ?? 0) ?: 0);
+                break;
+            case preg_match('~^/fingerprintDefault$~', $this->input['callback'], $m):
+                $this->fingerprintsDefault();
                 break;
             case preg_match('~^/templateCopy (\w+)(?: (.+))?$~', $this->input['callback'], $m):
                 $this->templateCopy($m[1], $m[2]);
@@ -2349,6 +2366,21 @@ class Bot
                 "outboundTag" => "api",
                 "type"        => "field"
             ];
+        }
+        // Xray >= 26.5 у Freedom блокирует приватные/зарезервированные IP для трафика
+        // из VLESS-входящего («target blocked by a finalrule»), и клиентские socks-обёртки
+        // (WARP+ на wp, dns на ad) перестают доходить до внутренних контейнеров.
+        // Правило чинится здесь, а не только в xrayUpdateRules: config приходит и из
+        // restore/бэкапа, где про finalRules ещё не знали.
+        foreach ($c['outbounds'] ?? [] as $k => $v) {
+            if (($v['tag'] ?? '') === 'direct' && ($v['protocol'] ?? '') === 'freedom') {
+                $c['outbounds'][$k]['settings']['finalRules'] = [
+                    [
+                        "action" => "allow",
+                        "ip"     => ["10.10.0.0/23"],
+                    ],
+                ];
+            }
         }
 
         foreach ($c['inbounds'] as $v) {
@@ -5514,6 +5546,20 @@ DNS-over-HTTPS with IP:
             [
                 "protocol" => "freedom",
                 "tag"      => "direct",
+                // Xray >= 26.5 блокирует у Freedom приватные и зарезервированные IP,
+                // если трафик пришёл из VLESS/VMess/Trojan-входящего («target blocked
+                // by a finalrule»): клиентские socks-обёртки (WARP+ на wp, dns на ad)
+                // переставали доходить до внутренних контейнеров. Правило allow
+                // открывает только внутреннюю docker-сеть 10.10.0.0/24 + 10.10.1.0/24,
+                // остальное (в т.ч. 127.0.0.0/8, 169.254.0.0/16) остаётся закрытым.
+                "settings" => [
+                    "finalRules" => [
+                        [
+                            "action" => "allow",
+                            "ip"     => ["10.10.0.0/23"],
+                        ],
+                    ],
+                ],
             ],
             [
                 "protocol" => "blackhole",
@@ -9339,6 +9385,8 @@ DNS-over-HTTPS with IP:
         $domain = $this->getDomain($pac['transport'] != 'Reality');
         $scheme = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
         $hash   = $this->getHashBot();
+        // ссылка не привязана к ядру: отпечаток берём из настройки v2ray (в меню он же)
+        $fp     = $this->fingerprint('v2ray', $pac);
         $si     = "$scheme://{$domain}/pac$hash/" . base64_encode(serialize([
             'h' => $hash,
             't' => 'si',
@@ -9362,7 +9410,7 @@ DNS-over-HTTPS with IP:
                         $link = "vless://{$c['inbounds'][0]['settings']['clients'][$i]['id']}@$domain:443"
                                     . "?security=reality"
                                     . "&sni={$c['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0]}"
-                                    . "&fp=chrome&pbk={$pac['xray']}"
+                                    . "&fp=$fp&pbk={$pac['xray']}"
                                     . "&sid={$c['inbounds'][0]['streamSettings']['realitySettings']['shortIds'][0]}"
                                     . "&support-x25519mlkem768=true"
                                     . "&type=tcp"
@@ -9380,7 +9428,7 @@ DNS-over-HTTPS with IP:
                                     . "&mode=packet-up"
                                     . "&extra=%7B%22xmux%22%3A%7B%22cMaxReuseTimes%22%3A0%2C%22maxConcurrency%22%3A%2216-32%22%2C%22maxConnections%22%3A0%2C%22hKeepAlivePeriod%22%3A0%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%7D%2C%22headers%22%3A%7B%7D%2C%22noGRPCHeader%22%3Afalse%2C%22xPaddingBytes%22%3A%22100-1000%22%2C%22scMaxEachPostBytes%22%3A1000000%2C%22scMinPostsIntervalMs%22%3A30%2C%22scStreamUpServerSecs%22%3A%2220-80%22%7D"
                                     . "&sni=$domain"
-                                    . "&fp=chrome"
+                                    . "&fp=$fp"
                                     . "&alpn=h2"
                                     . "#{$c['inbounds'][0]['settings']['clients'][$i]['email']}";
                         break;
@@ -9391,7 +9439,7 @@ DNS-over-HTTPS with IP:
                                     . "&path=%2Fws$hash"
                                     . "&security=tls"
                                     . "&sni=$domain"
-                                    . "&fp=chrome"
+                                    . "&fp=$fp"
                                     . "&type=ws"
                                     . "#{$c['inbounds'][0]['settings']['clients'][$i]['email']}";
                         break;
@@ -10330,7 +10378,6 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/changeTransport xhttp",
             ],
         ];
-
         if (($p['transport'] ?? '') == 'Reality') {
             $data[] = [
                 [
@@ -10355,6 +10402,28 @@ DNS-over-HTTPS with IP:
             [
                 'text'          => $this->i18n('mihomo templates'),
                 'callback_data' => "/templates clash",
+            ],
+        ];
+        // отпечаток uTLS: кнопки-цикл под каждым ядром в одной строке (значения из vless -> fingerprints)
+        $data[] = [
+            [
+                'text'          => 'v2ray: ' . $this->fingerprint('v2ray', $p),
+                'callback_data' => '/fingerprint v2ray',
+            ],
+            [
+                'text'          => 'sing-box: ' . $this->fingerprint('sing', $p),
+                'callback_data' => '/fingerprint sing',
+            ],
+            [
+                'text'          => 'mihomo: ' . $this->fingerprint('clash', $p),
+                'callback_data' => '/fingerprint clash',
+            ],
+        ];
+        // список отпечатков — отдельной строкой, названия пунктов на кнопках
+        $data[] = [
+            [
+                'text'          => $this->i18n('fingerprints') . ': ' . count($this->fingerprints($p)),
+                'callback_data' => '/xtlsfingerprints',
             ],
         ];
         $on = $off = 0;
@@ -10555,6 +10624,7 @@ DNS-over-HTTPS with IP:
     {
         $c    = $this->getPacConf();
         $chat = $this->input['chat'];
+        $key  = trim((string) $key);
         $log  = '';
 
         $step = function($label, $cmd, $container) use ($chat, &$log) {
@@ -10567,69 +10637,84 @@ DNS-over-HTTPS with IP:
             return $res['ok']; // true = exit code 0
         };
 
-        if (!$step('stopping warp', 'wg-quick down /etc/warp/wgcf-profile.conf 2>/dev/null || wg-quick down /etc/warp/wgcf-profile-v4.conf 2>/dev/null || true', 'wp')) {
-            $this->send($chat, $log);
-            return;
-        }
-
-        // Удаляем старые профиль и аккаунт
-        if (!$step('removing old profile', 'rm -f /etc/warp/wgcf-profile.conf /etc/warp/wgcf-profile-v4.conf /etc/warp/wgcf-account.toml', 'wp')) {
-            $this->send($chat, $log);
-            return;
-        }
-
-        // Регистрируем новый аккаунт
-        if (!$step('[warp] Registering WARP account...', 'cd /etc/warp && wgcf register --accept-tos', 'wp')) {
-            $this->send($chat, $log);
-            return;
-        }
-
-        if (!empty($key)) {
-            $c['warp'] = $key;
-            // Заменяем ключ в wgcf-account.toml
-            if (!$step('setting license key', "sed -i 's/^license_key.*/license_key = \"$key\"/' /etc/warp/wgcf-account.toml", 'wp')) {
+        // sendMessageDraft closes only when sendMessage is called — send a dummy and delete it;
+        // при ошибке показываем накопленный лог, при успехе туннель переподнимет start_wp.sh
+        $finish = function($ok = false) use ($chat, &$log) {
+            $r = $this->send($chat, '.');
+            if (!empty($r['result']['message_id'])) {
+                $this->delete($chat, $r['result']['message_id']);
+            }
+            if ($ok) {
+                @touch('/etc/warp/.reconnect');
+                $this->warpTraceCache = [];
+            } else {
                 $this->send($chat, $log);
+            }
+            $this->warp();
+        };
+
+        // профиль не пересоздаём: туннель продолжает работать, пока новый профиль не готов.
+        // lock нужен, чтобы супервизор start_wp.sh не переподнимал туннель и не читал
+        // недописанный профиль посреди наших команд
+        @touch('/etc/warp/.busy');
+        try {
+            // аккаунт: существующий не трогаем, регистрируем только если его нет
+            if (!$step('checking account', 'cd /etc/warp && [ -s wgcf-account.toml ] || timeout 120 wgcf register --accept-tos', 'wp')) {
+                $finish();
                 return;
             }
-            // Обновляем аккаунт с ключом
-            if (!$step('applying license key', 'cd /etc/warp && wgcf update', 'wp')) {
-                $this->send($chat, $log);
+
+            if ($key !== '') {
+                // ключ привязывается к текущей регистрации (wgcf update --license-key):
+                // аккаунт и устройство не пересоздаются, при ошибке остаётся старый профиль
+                if (!$step('applying license key', 'cd /etc/warp && timeout 120 wgcf update --license-key ' . escapeshellarg($key), 'wp')) {
+                    $finish();
+                    return;
+                }
+                $c['warp'] = $key;
+            } else {
+                // пустой ввод = новый free-аккаунт; старую регистрацию убираем в .bak,
+                // чтобы вернуть её, если регистрация не удалась
+                if (!$step('creating new account', 'cd /etc/warp && mv -f wgcf-account.toml wgcf-account.toml.bak 2>/dev/null; mv -f wgcf-profile.conf wgcf-profile.conf.bak 2>/dev/null; timeout 120 wgcf register --accept-tos', 'wp')) {
+                    $this->dockerExec('cd /etc/warp && mv -f wgcf-account.toml.bak wgcf-account.toml 2>/dev/null; mv -f wgcf-profile.conf.bak wgcf-profile.conf 2>/dev/null', 'wp');
+                    $finish();
+                    return;
+                }
+                unset($c['warp']);
+            }
+            $this->setPacConf($c);
+
+            if (!$step('generating profile', 'cd /etc/warp && timeout 120 wgcf generate', 'wp')) {
+                $finish();
                 return;
             }
-        } else {
-            unset($c['warp']);
-        }
-        $this->setPacConf($c);
 
-        if (!$step('generating profile', 'cd /etc/warp && wgcf generate', 'wp')) {
-            $this->send($chat, $log);
-            return;
-        }
-        // wg-quick в контейнере не может управлять /etc/resolv.conf (его монтирует Docker),
-        // resolvconf падает и wg-quick откатывает интерфейс — поэтому убираем DNS из профиля
-        $this->dockerExec("sed -i '/^DNS.*=/d' /etc/warp/wgcf-profile.conf", 'wp');
-
-        // профиль оставляем dual-stack; если IPv6 в окружении нет — поднимаем копию без IPv6.
-        // pipe через grep ломает $?, а PIPESTATUS в busybox ash нет, поэтому ловим код отдельно
-        $started = $step('starting warp', 'if ! out=$(wg-quick up /etc/warp/wgcf-profile.conf 2>&1); then printf "%s\n" "$out"; (umask 077; grep -v -e "^Address[[:space:]]*=.*:" -e "^AllowedIPs[[:space:]]*=.*::" /etc/warp/wgcf-profile.conf > /etc/warp/wgcf-profile-v4.conf); out=$(wg-quick up /etc/warp/wgcf-profile-v4.conf 2>&1); fi; ec=$?; printf "%s\n" "$out" | grep -v "skip sysctl"; exit $ec', 'wp');
-
-        if (!$started) {
-            $this->send($chat, $log);
-            return;
+            // профиль всегда IPv4-only (в меню так и написано): IPv6 на VPS обычно чёрный.
+            // DNS убираем: wg-quick в контейнере не может править /etc/resolv.conf
+            if (!$step('preparing ipv4 profile', "sed -i '/^DNS.*=/d' /etc/warp/wgcf-profile.conf; (umask 077; grep -v -e '^Address[[:space:]]*=.*:' -e '^AllowedIPs[[:space:]]*=.*::' /etc/warp/wgcf-profile.conf > /etc/warp/wgcf-profile-v4.conf)", 'wp')) {
+                $finish();
+                return;
+            }
+            // маркер применённого ключа: супервизор не будет повторять wgcf update
+            if ($key !== '') {
+                @file_put_contents('/etc/warp/.license', $key);
+            } else {
+                @unlink('/etc/warp/.license');
+            }
+        } finally {
+            @unlink('/etc/warp/.busy');
         }
 
-        sleep(1);
-        // sendMessageDraft closes only when sendMessage is called — send a dummy and delete it
-        $r = $this->send($chat, '.');
-        if (!empty($r['result']['message_id'])) {
-            $this->delete($chat, $r['result']['message_id']);
-        }
-
-        $this->warp();
+        $finish(true);
     }
 
     public function warpStatus()
     {
+        // выключенный WARP не должен светиться зелёным по трейсу контейнера: без туннеля
+        // curl выходит напрямую и показывает реальный IP сервера, а не warp=on
+        if (!empty($this->getPacConf()['warpoff'])) {
+            return 'off';
+        }
         return preg_match('~warp=(\w+)~', $this->warpTrace(), $m) ? trim($m[1]) : 'off';
     }
 
@@ -10637,19 +10722,19 @@ DNS-over-HTTPS with IP:
     // когда IPv6 в туннеле чёрный). Результат кешируем, чтобы меню не ждало сеть каждый рендер.
     public function warpTrace($timeout = 4)
     {
-        static $cache = [];
-        $timeout      = max(2, (int) $timeout);
-        if (!empty($cache['t']) && $cache['t'] + 60 > time()) {
-            return $cache['v'];
+        $timeout = max(2, (int) $timeout);
+        if (!empty($this->warpTraceCache['t']) && $this->warpTraceCache['t'] + 60 > time()) {
+            return $this->warpTraceCache['v'];
         }
-        if (!$this->serviceRunning('wp', true)) {
+        // warpoff: туннеля нет, трейс показал бы реальный IP сервера вместо WARP
+        if (!empty($this->getPacConf()['warpoff']) || !$this->serviceRunning('wp', true)) {
             return '';
         }
         $cmd   = 'timeout ' . ($timeout + 2) . ' sh -c "if command -v curl >/dev/null 2>&1; then '
             . 'curl -4 -s --connect-timeout ' . $timeout . ' --max-time ' . $timeout . ' https://1.1.1.1/cdn-cgi/trace; else '
             . 'wget -q -O - -T ' . $timeout . ' https://1.1.1.1/cdn-cgi/trace; fi"';
         $body  = (string) $this->dockerExecOut($cmd, 'wp');
-        $cache = ['t' => time(), 'v' => $body];
+        $this->warpTraceCache = ['t' => time(), 'v' => $body];
         return $body;
     }
 
@@ -10735,50 +10820,41 @@ DNS-over-HTTPS with IP:
         }
     }
 
+    // on/off серверного WARP — только флаг в pac.json: туннелем и microsocks управляет
+    // start_wp.sh (проверяет флаг раз в 3 с), поэтому переключение не зависит от docker exec
+    // и не может оставить microsocks работать при снятом туннеле (трафик «в warp» уходил бы
+    // напрямую через реальный IP сервера)
     public function offWarp()
     {
-        $p    = $this->getPacConf();
-        if (!empty($this->selfupdate)) {
-            if (!empty($p['warpoff'])) {
-                $this->dockerExec('warp-cli --accept-tos registration delete 2>&1', 'wp');
-                $this->dockerExec('pkill warp-svc', 'wp');
-            }
-        } elseif (!empty($p['warpoff'])) {
-            $this->dockerExec('warp-svc > /dev/null 2>&1 &', 'wp');
-            sleep(3);
-            if (empty($this->dockerExecOut('[ -f "/var/lib/cloudflare-warp/conf.json" ] && echo 1', 'wp'))) {
-                $this->send($this->input['chat'], 'Registration: ' . $this->dockerExecOut('warp-cli --accept-tos registration new 2>&1', 'wp'));
-                if (!empty($p['warp'])) {
-                    $this->send($this->input['chat'], 'License: ' . $this->dockerExecOut("warp-cli --accept-tos registration license {$p['warp']} 2>&1", 'wp'));
-                }
-            }
-            $this->send($this->input['chat'], 'Proxy mode: ' . $this->dockerExecOut('warp-cli --accept-tos mode proxy 2>&1', 'wp'));
-            $this->send($this->input['chat'], 'Connect: ' . $this->dockerExecOut('warp-cli --accept-tos connect 2>&1', 'wp'));
+        $p = $this->getPacConf();
+        if (!empty($p['warpoff'])) {
             unset($p['warpoff']);
         } else {
-            $this->send($this->input['chat'], 'Registration delete: ' . $this->dockerExecOut('warp-cli --accept-tos registration delete 2>&1', 'wp'));
-            $this->dockerExec('pkill warp-svc', 'wp');
             $p['warpoff'] = 1;
         }
         $this->setPacConf($p);
-        if (empty($this->selfupdate)) {
-            $this->warp();
-        }
+        $this->warpTraceCache = [];
+        $this->warp();
     }
 
     public function warp()
     {
-        $p      = $this->getPacConf();
-        $c      = @file_get_contents('/etc/warp/wgcf-profile.conf') ?: 'not registered';
-        $a      = @file_get_contents('/etc/warp/wgcf-account.toml') ?: 'not registered';
-        $wpUp   = $this->serviceRunning('wp');
+        $p    = $this->getPacConf();
+        $off  = !empty($p['warpoff']);
+        // показываем тот профиль, который реально поднят (ipv4 only), а не dual-stack от wgcf
+        $c    = @file_get_contents('/etc/warp/wgcf-profile-v4.conf')
+            ?: (@file_get_contents('/etc/warp/wgcf-profile.conf') ?: 'not registered');
+        $a    = @file_get_contents('/etc/warp/wgcf-account.toml') ?: 'not registered';
+        $wpUp = $this->serviceRunning('wp');
         // wgcf trace не используем: Go-клиент выбирает AAAA и висит, если IPv6 в туннеле чёрный
-        $status = $wpUp ? trim((string) $this->warpTrace(6)) : '';
-        if ($status === '') {
+        $status = (!$off && $wpUp) ? trim((string) $this->warpTrace(6)) : '';
+        if ($off) {
+            $status = $this->i18n('warp disabled');
+        } elseif ($status === '') {
             $status = $wpUp ? 'no answer from WARP (timeout)' : $this->i18n('container down');
         }
         // handshake читаем локально, без сети (имя интерфейса = basename профиля, поэтому wg show all)
-        $hs    = $wpUp ? trim((string) $this->dockerExecOut('wg show all latest-handshakes 2>/dev/null | head -1', 'wp')) : '';
+        $hs    = (!$off && $wpUp) ? trim((string) $this->dockerExecOut('wg show all latest-handshakes 2>/dev/null | head -1', 'wp')) : '';
         $hsMsg = 'none';
         if ($hs !== '' && preg_match('~^(\S+)\s+\S+\s+(\d+)$~', $hs, $m)) {
             $age   = time() - (int) $m[2];
@@ -10787,18 +10863,29 @@ DNS-over-HTTPS with IP:
             $hsMsg = $hs;
         }
         // эндпоинт WARP, к которому реально подключён туннель
-        $ep = $wpUp ? trim((string) $this->dockerExecOut('wg show all endpoints 2>/dev/null | head -1', 'wp')) : '';
+        $ep = (!$off && $wpUp) ? trim((string) $this->dockerExecOut('wg show all endpoints 2>/dev/null | head -1', 'wp')) : '';
 
         $text[] = "Menu -> " . $this->i18n('warp');
+        $text[] = "enabled: " . $this->i18n($off ? 'off' : 'on');
         $text[] = "status: <pre>{$status}</pre>";
-        $text[] = "handshake: <code>{$hsMsg}</code>";
-        if ($ep !== '' && preg_match('~^(\S+)\s+\S+\s+(\S+)$~', $ep, $m)) {
-            $text[] = "endpoint: <code>{$m[2]}</code>";
+        if (!$off) {
+            $text[] = "handshake: <code>{$hsMsg}</code>";
+            if ($ep !== '' && preg_match('~^(\S+)\s+\S+\s+(\S+)$~', $ep, $m)) {
+                $text[] = "endpoint: <code>{$m[2]}</code>";
+            }
         }
         $text[] = "mode: <code>ipv4 only</code>";
-        $text[] = "key: <code>{$p['warp']}</code>";
+        $text[] = "key: <code>" . (empty($p['warp']) ? '-' : $p['warp']) . "</code>";
         $text[] = "<pre>$a</pre>";
         $text[] = "<pre>$c</pre>";
+        $text[] = $this->i18n('warp toggle note');
+        $text[] = $this->i18n('warp key note');
+        $data[] = [
+            [
+                'text'          => $this->i18n('warp') . ' ' . $this->i18n($off ? 'off' : 'on'),
+                'callback_data' => '/offWarp',
+            ],
+        ];
         $data[] = [
             [
                 'text'          => $this->i18n('warp generator'),
@@ -11939,6 +12026,187 @@ DNS-over-HTTPS with IP:
         return $this->parseWireguardConf($text) ?? $this->parseWireguardJson($text);
     }
 
+    // отпечатки uTLS: свой список задаётся в vless -> fingerprints, у каждого клиентского
+    // ядра свой выбор (кнопка-цикл в меню vless). Пустой список = стандартный набор.
+    public function fingerprints(?array $pac = null): array
+    {
+        $pac  = $pac ?? $this->getPacConf();
+        $list = [];
+        foreach ((array) ($pac['fingerprints'] ?? []) as $v) {
+            $v = trim((string) $v);
+            if ($v !== '' && !in_array($v, $list, true)) {
+                $list[] = $v;
+            }
+        }
+        return $list ?: ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'];
+    }
+
+    // текущий отпечаток ядра; ключи совпадают с типами подписок: v2ray | sing | clash.
+    // Значение не из списка (например пункт удалили) — берём первый пункт списка
+    public function fingerprint(string $type, ?array $pac = null): string
+    {
+        $pac  = $pac ?? $this->getPacConf();
+        $list = $this->fingerprints($pac);
+        $val  = (string) ($pac['fingerprint'][$type] ?? '');
+        return in_array($val, $list, true) ? $val : ($list[0] ?? 'chrome');
+    }
+
+    // кнопка-цикл под ядром: следующий отпечаток из списка
+    public function fingerprintNext(string $type)
+    {
+        if (!in_array($type, ['v2ray', 'sing', 'clash'], true)) {
+            return;
+        }
+        $pac  = $this->getPacConf();
+        $list = $this->fingerprints($pac);
+        $cur  = $this->fingerprint($type, $pac);
+        $i    = array_search($cur, $list, true);
+        $pac['fingerprint'][$type] = $list[($i === false ? 0 : $i + 1) % max(1, count($list))];
+        $this->setPacConf($pac);
+        $this->xray();
+    }
+
+    // раздел vless -> fingerprints: список для кнопок-циклов (add / delete / reset)
+    public function xtlsfingerprints($page = 0)
+    {
+        $pac    = $this->getPacConf();
+        $list   = $this->fingerprints($pac);
+        $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('fingerprints');
+        if (empty($pac['fingerprints'])) {
+            $text[] = $this->i18n('fingerprints default');
+        }
+        $text[] = $this->i18n('fingerprints note');
+        $data[] = [
+            [
+                'text'          => $this->i18n('add'),
+                'callback_data' => '/fingerprintAdd',
+            ],
+            [
+                'text'          => $this->i18n('reset'),
+                'callback_data' => '/fingerprintDefault',
+            ],
+        ];
+        if (!empty($list)) {
+            $all   = (int) ceil(count($list) / $this->limit);
+            $page  = min($page, $all - 1);
+            $page  = $page < 0 ? $all - 1 : $page;
+            $slice = array_slice($list, $page * $this->limit, $this->limit, true);
+            foreach ($slice as $idx => $value) {
+                $text[] = '<code>' . htmlspecialchars($value) . '</code>';
+                // название на кнопке: по одним номерам непонятно, что удаляешь
+                $name = mb_strlen($value) > 24 ? mb_substr($value, 0, 23) . '…' : $value;
+                $data[] = [
+                    [
+                        'text'          => '🗑 ' . $name,
+                        'callback_data' => '/fingerprintDel ' . $idx . ' ' . $page,
+                    ],
+                ];
+            }
+            if ($all > 1) {
+                $data[] = [
+                    [
+                        'text'          => '<<',
+                        'callback_data' => "/xtlsfingerprints " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
+                    ],
+                    [
+                        'text'          => $page + 1,
+                        'callback_data' => "/xtlsfingerprints $page",
+                    ],
+                    [
+                        'text'          => '>>',
+                        'callback_data' => "/xtlsfingerprints " . ($page < $all - 1 ? $page + 1 : 0),
+                    ],
+                ];
+            }
+        }
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => "/xray",
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text ?: ['...']),
+            $data ?: false,
+        );
+    }
+
+    public function fingerprintAdd()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} " . $this->i18n('enter fingerprints'),
+            $this->input['message_id'],
+            reply: $this->i18n('enter fingerprints'),
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message'  => $this->input['message_id'],
+            'start_callback' => $this->input['callback_id'],
+            'callback'       => 'fingerprintSave',
+            'args'           => [],
+        ];
+    }
+
+    public function fingerprintSave($text)
+    {
+        $pac  = $this->getPacConf();
+        // работаем по текущему набору: на дефолтном списке первое добавление его фиксирует
+        $list = $this->fingerprints($pac);
+        $added = 0;
+        foreach (preg_split('~[\s,;]+~u', (string) $text, -1, PREG_SPLIT_NO_EMPTY) as $value) {
+            $value = strtolower(trim($value));
+            if (!preg_match('~^[a-z0-9_-]{1,32}$~', $value) || in_array($value, $list, true)) {
+                continue;
+            }
+            $list[] = $value;
+            $added++;
+        }
+        if ($added === 0) {
+            $this->send(
+                $this->input['chat'],
+                "@{$this->input['username']} " . $this->i18n('invalid fingerprints'),
+                $this->input['message_id'],
+            );
+            $this->xtlsfingerprints();
+            return;
+        }
+        $pac['fingerprints'] = array_values($list);
+        $this->setPacConf($pac);
+        $this->xtlsfingerprints();
+    }
+
+    public function fingerprintDel($i, $page = 0)
+    {
+        $pac  = $this->getPacConf();
+        $list = $this->fingerprints($pac);
+        if (!isset($list[$i])) {
+            $this->xtlsfingerprints($page);
+            return;
+        }
+        $removed = $list[$i];
+        unset($list[$i]);
+        $pac['fingerprints'] = array_values($list);
+        // удалённый отпечаток не должен остаться выбранным у ядра — иначе показывался бы первый
+        foreach (['v2ray', 'sing', 'clash'] as $type) {
+            if (($pac['fingerprint'][$type] ?? '') === $removed) {
+                unset($pac['fingerprint'][$type]);
+            }
+        }
+        $this->setPacConf($pac);
+        $this->xtlsfingerprints($page);
+    }
+
+    // вернуть стандартный набор и сбросить выбор ядер
+    public function fingerprintsDefault()
+    {
+        $pac = $this->getPacConf();
+        unset($pac['fingerprints'], $pac['fingerprint']);
+        $this->setPacConf($pac);
+        $this->xtlsfingerprints();
+    }
+
     public function hopOutbound(array $n, string $type, string $tag = 'hop')
     {
         // wireguard/amnezia собирается отдельно: vless-билдеры для них не годятся
@@ -12937,7 +13205,7 @@ DNS-over-HTTPS with IP:
                     'id'         => '~uid~',
                     'encryption' => 'none',
                 ];
-                $fingerprint = $c['outbounds'][$index]['streamSettings']['realitySettings']['fingerprint'] ?? $c['outbounds'][$index]['streamSettings']['tlsSettings']['fingerprint'] ?? 'chrome';
+                $fingerprint = $this->fingerprint('v2ray', $pac);
                 switch ($pac['transport']) {
                     case 'Reality':
                         $c['outbounds'][$index]['settings']['vnext'][0]['users'][0]["flow"] = "xtls-rprx-vision";
@@ -12986,7 +13254,7 @@ DNS-over-HTTPS with IP:
                             "tlsSettings" => [
                                 "allowInsecure" => false,
                                 "alpn"          => ["h2", "http/1.1"],
-                                "fingerprint"   => "chrome",
+                                "fingerprint"   => $fingerprint,
                                 "serverName"    => "~domain~",
                                 "show"          => false
                             ]
@@ -13070,10 +13338,20 @@ DNS-over-HTTPS with IP:
                         $c['outbounds'][$index]['tls']['server_name'] = '~domain~';
                         break;
                 }
+                // отпечаток uTLS из настроек vless (кнопка-цикл sing-box); у шаблона он
+                // мог быть зашит, а для xhttp-ветки tls собирается с нуля — ставим всегда
+                if (!empty($c['outbounds'][$index]['tls']['enabled'])) {
+                    $c['outbounds'][$index]['tls']['utls'] = [
+                        'enabled'     => true,
+                        'fingerprint' => $this->fingerprint('sing', $pac),
+                    ];
+                }
                 break;
             case 'cl':
                 $c['proxies'][$index]['server'] = '~domain~';
                 $c['proxies'][$index]['uuid']   = '~uid~';
+                // отпечаток uTLS из настроек vless (кнопка-цикл mihomo)
+                $c['proxies'][$index]['client-fingerprint'] = $this->fingerprint('clash', $pac);
                 switch (true) {
                     case $pac['transport'] == 'Reality':
                         unset($c['proxies'][$index]["ws-opts"]);
@@ -13096,7 +13374,6 @@ DNS-over-HTTPS with IP:
                         unset($c['proxies'][$index]['reality-opts']);
 
                         $c['proxies'][$index]['network']            = 'xhttp';
-                        $c['proxies'][$index]['client-fingerprint'] = 'chrome';
                         $c['proxies'][$index]['tls']                = true;
                         $c['proxies'][$index]['alpn']               = ['h2'];
                         $c['proxies'][$index]['servername']         = '~domain~';

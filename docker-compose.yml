@@ -469,6 +469,9 @@ services:
         hostname: warp
         container_name: warp-${VER}
         command: ["/bin/sh", "/start_wp.sh"]
+        # start_wp.sh — супервизор туннеля и microsocks; если он всё же упадёт, docker поднимет
+        # контейнер, иначе WARP молча останется выключенным до ручного рестарта
+        restart: unless-stopped
         depends_on:
             php:
                 condition: service_healthy
