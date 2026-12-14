@@ -785,6 +785,9 @@ class Bot
             case preg_match('~^/tunpackagemode$~', $this->input['callback'], $m):
                 $this->tunpackagemode();
                 break;
+            case preg_match('~^/addRuAppList$~', $this->input['callback'], $m):
+                $this->addRuAppList();
+                break;
             case preg_match('~^/tunprocessmode$~', $this->input['callback'], $m):
                 $this->tunprocessmode();
                 break;
@@ -6951,8 +6954,15 @@ DNS-over-HTTPS with IP:
     public function tunpackage($page = 0)
     {
         $text[] = "Menu -> " . $this->i18n('xray') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('package');
+        $c      = $this->getPacConf();
+        $text[] = 'mode: ' . $this->i18n(!empty($c['tunpackagemode']) ? 'exclude' : 'include');
 
         [$data] = $this->listPac('tunpackage', $page, 'tunpackage');
+        // готовый список российских приложений для tun.exclude-package
+        array_splice($data, 1, 0, [[
+            'text'          => $this->i18n('add') . ' ru-app-list',
+            'callback_data' => "/addRuAppList",
+        ]]);
         $data[] = [
             [
                 'text'          => $this->i18n('back'),
@@ -6965,6 +6975,53 @@ DNS-over-HTTPS with IP:
             implode("\n", $text ?: ['...']),
             $data ?: false,
         );
+    }
+
+    // добавляет в tun -> package список приложений из ru-app-list-tun.yaml
+    // (mihomo: tun.exclude-package). Список по смыслу — исключения, поэтому включаем
+    // режим exclude, иначе те же пакеты попали бы в tun.include-package и всё работало бы наоборот.
+    public function addRuAppList()
+    {
+        $url = 'https://raw.githubusercontent.com/legiz-ru/mihomo-rule-sets/main/other/ru-app-list-tun.yaml';
+        $ch  = curl_init();
+        curl_setopt_array($ch, [
+            CURLOPT_URL            => $url,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_MAXREDIRS      => 3,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => 10,
+        ]);
+        $raw = curl_exec($ch);
+        curl_close($ch);
+
+        $yaml = is_string($raw) && $raw !== '' ? @yaml_parse($raw) : [];
+        $yaml = is_array($yaml) ? $yaml : [];
+        $tun  = is_array($yaml['tun'] ?? null) ? $yaml['tun'] : [];
+        $list = (array) ($tun['exclude-package'] ?? []);
+        if (empty($list)) {
+            $this->answer($this->input['callback_id'], 'download failed', true);
+            $this->tunpackage();
+            return;
+        }
+
+        $pac               = $this->getPacConf();
+        $pac['tunpackage'] = (array) ($pac['tunpackage'] ?? []);
+        $added             = 0;
+        foreach ($list as $v) {
+            $v = trim((string) $v);
+            // android package name: буквы, цифры, точка, подчёркивание, дефис
+            if ($v === '' || !preg_match('~^[A-Za-z0-9_.-]+$~', $v) || array_key_exists($v, $pac['tunpackage'])) {
+                continue;
+            }
+            $pac['tunpackage'][$v] = true;
+            $added++;
+        }
+        ksort($pac['tunpackage']);
+        $pac['tunpackagemode'] = 1;
+        $this->setPacConf($pac);
+        $this->answer($this->input['callback_id'], "added: $added", true);
+        $this->tunpackage();
     }
 
     public function tunprocess($page = 0)
@@ -14638,7 +14695,7 @@ DNS-over-HTTPS with IP:
         $p = $this->getPacConf();
         foreach (scandir('/logs/') as $k => $v) {
             if (!preg_match('~^\.~', $v)) {
-                $size   = filesize("/logs/$v");
+                $size   = $this->sizeFormat((int) filesize("/logs/$v"));
                 $data[] = [
                     [
                         'text'          => "$size $v",
