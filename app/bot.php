@@ -14419,7 +14419,7 @@ DNS-over-HTTPS with IP:
         // снимаем метку «есть обновление»: меню не должно показывать её после апдейта
         $this->patchPacConf(['updversion' => null]);
         $this->pinBackup($this->update);
-        $this->sendDraft($this->input['from'], 1, 'update...');
+        $this->sendDraft($this->input['from'], 1, 'update');
         file_put_contents('/update/reload_message', "{$this->input['from']}:" . (int) ($this->input['message_id'] ?? 0));
         file_put_contents('/update/key', $this->key);
         file_put_contents('/update/curl', json_encode([
