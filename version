@@ -1,3 +1,6 @@
+18.12.2026 v2.35.2
+- vless user: убрана ссылка «sing-box windows» (архив службы sing-box под Windows) и её отдача по `?t=si&r=w`; каталог `singbox_windows` и его монтирование в контейнер php удалены
+
 16.12.2026 v2.35.1
 - обновление бота: первая заглушка в чате при старте апдейта — «update» вместо «update...»; заглушка уходит черновиком (sendMessageDraft: текст живёт до первого обычного сообщения, а дальше его переписывают этапы update.sh — «stopping the bot» → «clearing the directory» → «downloading the update» → «applying updates» → «launching the bot»), смена текста с тем же draft_id анимируется, поэтому многоточие в первом кадре ничего не добавляло и в анимации перехода «update...» → «stopping the bot» давало пропадающие точки
 

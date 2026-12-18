@@ -11360,7 +11360,6 @@ DNS-over-HTTPS with IP:
         // ссылки на профили внешних аутбаундов (?e=N) отсюда убраны: адрес ведёт на подписку
         // с подменённым основным outbound'ом, и было непонятно, что именно он отдаёт.
         // Профили по-прежнему доступны из xray -> external outbounds.
-        $text[]   = "sing-box windows: <a href='$scheme://{$domain}/pac$hash?t=si&r=w&s={$c['id']}'>windows service</a>";
         if (!empty($c['warp'])) {
             // в клиентских конфигах основной outbound подменён на этот WARP — предупреждаем сразу
             $text[] = $this->i18n('warp profile on');
@@ -11720,7 +11719,6 @@ DNS-over-HTTPS with IP:
             's' => $uid,
         ]));
         $vless   = $this->linkXray($k);
-        $windows = "$scheme://{$domain}/pac$hash?t=si&r=w&s=$uid";
         $_GET['s'] = $uid;
         foreach ([
           'xray'    => 's',
@@ -13209,18 +13207,6 @@ DNS-over-HTTPS with IP:
                     exit;
                 case 'rh':
                     header("Location: rabbithole://add/$cl");
-                    exit;
-                case 'w':
-                    $link = htmlspecialchars($si, ENT_XML1, 'UTF-8');
-                    $n    = "singbox_$uid.zip";
-                    copy('/singbox/singbox.zip', $n);
-                    $zip = new ZipArchive();
-                    $zip->open($n, ZipArchive::CREATE);
-                    $zip->addFromString('winsw3.xml', preg_replace('#~url~#', $link, file_get_contents('/singbox/winsw3.xml')));
-                    $zip->close();
-                    header('Content-Disposition: attachment; filename="singbox.zip"');
-                    echo file_get_contents($n);
-                    unlink($n);
                     exit;
             }
         }
