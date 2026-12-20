@@ -1,3 +1,9 @@
+21.12.2026 v2.35.3
+- списки: в навигации по страницам показывается счётчик «текущая/всего» (как в Amnezia -> пользователи) — subnet'ы, выбор vless-клиента, hosts, все списочные экраны xray (domains/subnet/process/package/rulesset/block/routes/external outbounds/tun lists), анализ IP, ignore/block-листы, vless-пользователи, fingerprints
+- меню списков: в кнопках разделов показывается количество добавленных правил/доменов — «rulesset (18)» и т.п.: routes (block / server routes / domains / subnet / process / package / rulesset), tun lists (package / process), external outbounds, hosts, fingerprints, PAC (домены в списке + строка «domains» в шапке), ignore/block-листы, subnet-листы в WG/OC; счётчики hosts/fingerprints/ignore/block приведены к единому виду «имя (N)»
+- главное меню: кнопки checks / chat и блок метрик (виджет нагрузки, фолбэк при отключённых html-виджетах) перенесены в Settings; кнопка Settings — последней строкой на всю ширину; возврат из checks ведёт в Settings
+- donate: кнопка удалена, страница webapp/donate.html и ключ i18n удалены
+
 18.12.2026 v2.35.2
 - vless user: убрана ссылка «sing-box windows» (архив службы sing-box под Windows) и её отдача по `?t=si&r=w`; каталог `singbox_windows` и его монтирование в контейнер php удалены
 

@@ -1398,7 +1398,7 @@ class Bot
             [
                 [
                     'text'          => $this->i18n('back'),
-                    'callback_data' => '/menu',
+                    'callback_data' => '/menu config',
                 ],
             ],
         ];
@@ -5920,7 +5920,7 @@ DNS-over-HTTPS with IP:
                     'callback_data' => "/switchExchange $page",
                 ],
                 [
-                    'text'          =>  $this->i18n('listSubnet'),
+                    'text'          =>  $this->i18n('listSubnet') . ' (' . count((array) ($c['subnets'] ?? [])) . ')',
                     'callback_data' => "/subnet $page",
                 ],
             ],
@@ -6286,7 +6286,7 @@ DNS-over-HTTPS with IP:
                         'callback_data' => "/subnet {$wgpage}_" . ($page - 1 >= 0 ? $page - 1 : $all - 1) . ($openconnect ? '_1' : ''),
                     ],
                     [
-                        'text'          => $page + 1,
+                        'text'          => ($page + 1) . '/' . $all,
                         'callback_data' => "/subnet {$wgpage}_$page" . ($openconnect ? '_1' : ''),
                     ],
                     [
@@ -6627,7 +6627,7 @@ DNS-over-HTTPS with IP:
                     'callback_data' => "/choiceVless {$i}_{$page_wg}_" . ($page_vl - 1 >= 0 ? $page_vl - 1 : $all - 1),
                 ],
                 [
-                    'text'          => $page_vl + 1,
+                    'text'          => ($page_vl + 1) . '/' . $all,
                     'callback_data' => "/choiceVless {$i}_{$page_wg}_$page_vl",
                 ],
                 [
@@ -6740,6 +6740,8 @@ DNS-over-HTTPS with IP:
         $text   = <<<text
                 Menu -> pac
                 text;
+        // сколько доменов добавлено в список PAC (includelist)
+        $text  .= "\n\ndomains: " . count((array) ($conf['includelist'] ?? []));
         if ($pac) {
             $pac['time']  = date('d.m.Y H:i:s', $pac['mtime']);
             $pac['sz']    = $this->sizeFormat($pac['size']);
@@ -7369,7 +7371,7 @@ DNS-over-HTTPS with IP:
                         'callback_data' => "/xtlshosts " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
                     ],
                     [
-                        'text'          => $page + 1,
+                        'text'          => ($page + 1) . '/' . $all,
                         'callback_data' => "/xtlshosts $page",
                     ],
                     [
@@ -7576,7 +7578,7 @@ DNS-over-HTTPS with IP:
                         'callback_data' => "/$menu " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
                     ],
                     [
-                        'text'          => $page + 1,
+                        'text'          => ($page + 1) . '/' . $all,
                         'callback_data' => "/$menu $page",
                     ],
                     [
@@ -8232,8 +8234,6 @@ DNS-over-HTTPS with IP:
     public function menu($type = false, $arg = false, $return = false)
     {
         $conf   = $this->getPacConf();
-        $domain = ($conf['domain'] ?? '') ?: $this->ip;
-        $hash   = $this->getHashBot();
         $main   = [];
         if ($type == false) {
             // наличие обновления берём из того же источника, что и уведомление (checkVersion
@@ -8251,26 +8251,7 @@ DNS-over-HTTPS with IP:
             }
             $cron   = $this->dontshowcron ? '' : $this->i18n($this->dockerExecOut("pgrep -f '[c]ron.php'", 'service') ? 'on' : 'off') . ' cron';
             $main[] = 'v' . getenv('VER') . " $branch" . ($update !== '' ? " (have updates: $update)" : '');
-            // метрики вынесены в отдельный виджет (cron обновляет его раз в 10 с);
-            // в меню блок остаётся фолбэком — если отправить виджет не удалось (старый bot api)
-            if (empty($conf['widget_metrics'])) {
-                $metrics = $this->metricsBlock();
-                if (!empty($metrics)) {
-                    $main[] = "<code>$metrics</code>";
-                }
-                // причина, по которой виджета нет (sendWidget/editMessageWidgetData отказал api)
-                if (!empty($conf['widget_metrics_error'])) {
-                    $err = (string) $conf['widget_metrics_error'];
-                    // телеграм выключил виджеты у всех: сырой код в меню ничего не объясняет
-                    $main[] = '<i>widget: ' . htmlspecialchars(
-                        strpos($err, 'INPUT_MEDIA_WIDGET_NOT_ALLOWED') !== false
-                            ? $this->i18n('widget off') . ' (INPUT_MEDIA_WIDGET_NOT_ALLOWED)'
-                            : $err,
-                        ENT_QUOTES,
-                        'UTF-8'
-                    ) . '</i>';
-                }
-            }
+            // блок метрик (виджет нагрузки) и кнопки checks / chat перенесены в Settings (configMenu)
 
             if (!empty($conf['domain'])) {
                 $main[] = '';
@@ -8402,7 +8383,7 @@ DNS-over-HTTPS with IP:
                                 'callback_data' => "/menu ss",
                             ],
                             [
-                                'text'          => $this->i18n('pac'),
+                                'text'          => $this->i18n('pac') . ' (' . count((array) ($conf['includelist'] ?? [])) . ')',
                                 'callback_data' => "/pacMenu 0",
                             ],
                         ],
@@ -8431,27 +8412,12 @@ DNS-over-HTTPS with IP:
                             ],
                         ],
                     ],
+                    // Settings — последней строкой на всю ширину; checks / chat внутри него
                     [
                         [
                             [
                                 'text'          => $this->i18n('config'),
                                 'callback_data' => "/menu config",
-                            ],
-                            [
-                                'text'          => $this->i18n('checks'),
-                                'callback_data' => "/checks",
-                            ],
-                        ],
-                        [
-                            [
-                                'text' => $this->i18n('chat'),
-                                'url'  => base64_decode('aHR0cHM6Ly90Lm1lLys0RzMtUTRkX3ZGRXhPRGN5'),
-                            ],
-                            [
-                                'text' => $this->i18n('donate'),
-                                'web_app' => [
-                                    'url'  => "https://$domain/webapp$hash/donate.html",
-                                ]
                             ],
                         ],
                     ],
@@ -8851,11 +8817,11 @@ DNS-over-HTTPS with IP:
         }
         $data[] = [
             [
-                'text'          => $this->i18n('ignorelist') . ": $w",
+                'text'          => $this->i18n('ignorelist') . " ($w)",
                 'callback_data' => '/denyList 0 1',
             ],
             [
-                'text'          => $this->i18n('blocklist') . ": $d",
+                'text'          => $this->i18n('blocklist') . " ($d)",
                 'callback_data' => '/denyList 0 0',
             ],
         ];
@@ -9014,7 +8980,7 @@ DNS-over-HTTPS with IP:
                         'callback_data' => "/analysisIp " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
                     ],
                     [
-                        'text'          => $page + 1,
+                        'text'          => ($page + 1) . '/' . $all,
                         'callback_data' => "/analysisIp $page",
                     ],
                     [
@@ -9232,7 +9198,7 @@ DNS-over-HTTPS with IP:
                         'callback_data' => "/denyList " . ($page - 1 >= 0 ? $page - 1 : $all - 1) . ($white ? " 1" : ' 0'),
                     ],
                     [
-                        'text'          => $page + 1,
+                        'text'          => ($page + 1) . '/' . $all,
                         'callback_data' => "/denyList $page" . ($white ? " 1" : ' 0'),
                     ],
                     [
@@ -9657,7 +9623,7 @@ DNS-over-HTTPS with IP:
         ];
         $data[] = [
             [
-                'text'          =>  $this->i18n('listSubnet'),
+                'text'          =>  $this->i18n('listSubnet') . ' (' . count((array) ($pac['subnets'] ?? [])) . ')',
                 'callback_data' => "/subnet 0_0_1",
             ],
         ];
@@ -10337,7 +10303,7 @@ DNS-over-HTTPS with IP:
                 'callback_data' => '/mainOutbound',
             ],
             [
-                'text'          => $this->i18n('external outbounds'),
+                'text'          => $this->i18n('external outbounds') . ' (' . count((array) ($p['externaloutbounds'] ?? [])) . ')',
                 'callback_data' => '/xtlsexternal',
             ],
         ];
@@ -10358,17 +10324,23 @@ DNS-over-HTTPS with IP:
                 'callback_data' => '/xtlsroute',
             ],
         ];
-        $data[] = [
+        // счётчики: сколько правил всего добавлено в списки маршрутов и tun-списки
+        $rules = 0;
+        foreach (['blocklist', 'warplist', 'includelist', 'subnetlist', 'processlist', 'packagelist', 'rulessetlist'] as $k) {
+            $rules += count((array) ($p[$k] ?? []));
+        }
+        $tunRules = count((array) ($p['tunpackage'] ?? [])) + count((array) ($p['tunprocess'] ?? []));
+        $data[]   = [
             [
-                'text'          => $this->i18n('routes'),
+                'text'          => $this->i18n('routes') . ' (' . $rules . ')',
                 'callback_data' => "/routes",
             ],
             [
-                'text'          => $this->i18n('tun lists'),
+                'text'          => $this->i18n('tun lists') . ' (' . $tunRules . ')',
                 'callback_data' => "/tun",
             ],
             [
-                'text'          => $this->i18n('hosts') . ': ' . count((array) ($p['hosts'] ?? [])),
+                'text'          => $this->i18n('hosts') . ' (' . count((array) ($p['hosts'] ?? [])) . ')',
                 'callback_data' => '/xtlshosts',
             ],
         ];
@@ -10430,7 +10402,7 @@ DNS-over-HTTPS with IP:
         // список отпечатков — отдельной строкой, названия пунктов на кнопках
         $data[] = [
             [
-                'text'          => $this->i18n('fingerprints') . ': ' . count($this->fingerprints($p)),
+                'text'          => $this->i18n('fingerprints') . ' (' . count($this->fingerprints($p)) . ')',
                 'callback_data' => '/xtlsfingerprints',
             ],
         ];
@@ -10484,7 +10456,7 @@ DNS-over-HTTPS with IP:
                     'callback_data' => "/xray " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
                 ],
                 [
-                    'text'          => $page + 1,
+                    'text'          => ($page + 1) . '/' . $all,
                     'callback_data' => "/xray $page",
                 ],
                 [
@@ -10525,34 +10497,37 @@ DNS-over-HTTPS with IP:
     public function routes()
     {
         $text[] = "Menu -> " . $this->i18n('xray') . ' -> routes';
+        $p      = $this->getPacConf();
+        // счётчики в кнопках: сколько правил/доменов добавлено в каждый список
+        $cnt = fn(string $k): int => count((array) ($p[$k] ?? []));
 
         $data = [
             [[
-                'text'          => $this->i18n('block'),
+                'text'          => $this->i18n('block') . ' (' . $cnt('blocklist') . ')',
                 'callback_data' => "/xtlsblock",
             ]],
             [[
-                'text'          => $this->i18n('server routes'),
+                'text'          => $this->i18n('server routes') . ' (' . $cnt('warplist') . ')',
                 'callback_data' => "/xtlswarp",
             ]],
             [[
-                'text'          => "domains",
+                'text'          => "domains (" . $cnt('includelist') . ')',
                 'callback_data' => "/xtlsproxy",
             ]],
             [[
-                'text'          => "subnet",
+                'text'          => "subnet (" . $cnt('subnetlist') . ')',
                 'callback_data' => "/xtlssubnet",
             ]],
             [[
-                'text'          => 'process',
+                'text'          => 'process (' . $cnt('processlist') . ')',
                 'callback_data' => "/xtlsprocess",
             ]],
             [[
-                'text'          => 'package',
+                'text'          => 'package (' . $cnt('packagelist') . ')',
                 'callback_data' => "/xtlsapp",
             ]],
             [[
-                'text'          => $this->i18n('rulesset'),
+                'text'          => $this->i18n('rulesset') . ' (' . $cnt('rulessetlist') . ')',
                 'callback_data' => "/xtlsrulesset",
             ]],
         ];
@@ -10579,7 +10554,7 @@ DNS-over-HTTPS with IP:
         $data = [
             [
                 [
-                    'text'          => $this->i18n('package'),
+                    'text'          => $this->i18n('package') . ' (' . count((array) ($c['tunpackage'] ?? [])) . ')',
                     'callback_data' => "/tunpackage",
                 ],
                 [
@@ -10589,7 +10564,7 @@ DNS-over-HTTPS with IP:
             ],
             [
                 [
-                    'text'          => $this->i18n('process'),
+                    'text'          => $this->i18n('process') . ' (' . count((array) ($c['tunprocess'] ?? [])) . ')',
                     'callback_data' => "/tunprocess",
                 ],
                 [
@@ -12168,7 +12143,7 @@ DNS-over-HTTPS with IP:
                         'callback_data' => "/xtlsfingerprints " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
                     ],
                     [
-                        'text'          => $page + 1,
+                        'text'          => ($page + 1) . '/' . $all,
                         'callback_data' => "/xtlsfingerprints $page",
                     ],
                     [
@@ -14163,7 +14138,7 @@ DNS-over-HTTPS with IP:
         if ($this->getPacConf()['subnets']) {
             $data[] = [
                 [
-                    'text'          =>  $this->i18n('listSubnet'),
+                    'text'          =>  $this->i18n('listSubnet') . ' (' . count((array) $this->getPacConf()['subnets']) . ')',
                     'callback_data' => "/addSubnets $page",
                 ]
             ];
@@ -14453,6 +14428,27 @@ DNS-over-HTTPS with IP:
         } else {
             $text[] = $this->i18n('domain explain');
         }
+        // блок метрик (виджет нагрузки) перенесён из главного меню: показывается, только если
+        // виджет не отправлен (например, html-виджеты отключены телеграмом)
+        if (empty($conf['widget_metrics'])) {
+            $metrics = $this->metricsBlock();
+            if (!empty($metrics)) {
+                $text[] = '';
+                $text[] = "<code>$metrics</code>";
+            }
+            // причина, по которой виджета нет (sendWidget/editMessageWidgetData отказал api)
+            if (!empty($conf['widget_metrics_error'])) {
+                $err = (string) $conf['widget_metrics_error'];
+                // телеграм выключил виджеты у всех: сырой код в меню ничего не объясняет
+                $text[] = '<i>widget: ' . htmlspecialchars(
+                    strpos($err, 'INPUT_MEDIA_WIDGET_NOT_ALLOWED') !== false
+                        ? $this->i18n('widget off') . ' (INPUT_MEDIA_WIDGET_NOT_ALLOWED)'
+                        : $err,
+                    ENT_QUOTES,
+                    'UTF-8'
+                ) . '</i>';
+            }
+        }
 
         $data = [
             [
@@ -14585,6 +14581,17 @@ DNS-over-HTTPS with IP:
                 ],
             ];
         }
+        // checks / chat перенесены из главного меню в Settings
+        $data[] = [
+            [
+                'text'          => $this->i18n('checks'),
+                'callback_data' => "/checks",
+            ],
+            [
+                'text' => $this->i18n('chat'),
+                'url'  => base64_decode('aHR0cHM6Ly90Lm1lLys0RzMtUTRkX3ZGRXhPRGN5'),
+            ],
+        ];
         $data[] = [
             [
                 'text'          => $this->i18n('back'),

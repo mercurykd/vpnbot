@@ -81,10 +81,6 @@ $i = [
         'en' => 'html widgets are disabled by telegram',
         'ru' => 'html-виджеты отключены телеграмом',
     ],
-    'donate'               => [
-        'en' => 'donate',
-        'ru' => 'донат',
-    ],
     'admin'                => [
         'en' => 'admin',
         'ru' => 'админа',
