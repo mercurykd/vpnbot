@@ -1,3 +1,6 @@
+21.12.2026 v2.35.4
+- главное меню: убраны пустые строки между версией, блоком Domains и статусами сервисов — компактнее
+
 21.12.2026 v2.35.3
 - списки: в навигации по страницам показывается счётчик «текущая/всего» (как в Amnezia -> пользователи) — subnet'ы, выбор vless-клиента, hosts, все списочные экраны xray (domains/subnet/process/package/rulesset/block/routes/external outbounds/tun lists), анализ IP, ignore/block-листы, vless-пользователи, fingerprints
 - меню списков: в кнопках разделов показывается количество добавленных правил/доменов — «rulesset (18)» и т.п.: routes (block / server routes / domains / subnet / process / package / rulesset), tun lists (package / process), external outbounds, hosts, fingerprints, PAC (домены в списке + строка «domains» в шапке), ignore/block-листы, subnet-листы в WG/OC; счётчики hosts/fingerprints/ignore/block приведены к единому виду «имя (N)»

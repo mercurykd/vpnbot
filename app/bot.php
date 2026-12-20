@@ -8254,7 +8254,6 @@ DNS-over-HTTPS with IP:
             // блок метрик (виджет нагрузки) и кнопки checks / chat перенесены в Settings (configMenu)
 
             if (!empty($conf['domain'])) {
-                $main[] = '';
                 $oc     = $this->getHashSubdomain('oc');
                 $np     = $this->getHashSubdomain('np');
                 if (!empty($conf['domain'])) {
@@ -8279,10 +8278,7 @@ DNS-over-HTTPS with IP:
                 }
             }
 
-
             $ports  = $this->getPorts();
-            $main[] = '';
-
             $main[] = '<code>';
             $main[] = $this->alignColumns([
                 [
