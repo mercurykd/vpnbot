@@ -11663,7 +11663,7 @@ DNS-over-HTTPS with IP:
                 }
                 $uid    = $v['id'];
                 $email  = $v['email'];
-                $expire = $v['time'];
+                $expire = $v['time'] ?? null;
                 $client = $v;
                 break;
             }
