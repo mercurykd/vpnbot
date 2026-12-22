@@ -10383,15 +10383,15 @@ DNS-over-HTTPS with IP:
         // отпечаток uTLS: кнопки-цикл под каждым ядром в одной строке (значения из vless -> fingerprints)
         $data[] = [
             [
-                'text'          => 'v2ray: ' . ($this->fingerprint('v2ray', $p) ?: $this->i18n('default fingerprint')),
+                'text'          => '🆅 fp: ' . ($this->fingerprint('v2ray', $p) ?: $this->i18n('default fingerprint')),
                 'callback_data' => '/fingerprint v2ray',
             ],
             [
-                'text'          => 'sing-box: ' . ($this->fingerprint('sing', $p) ?: $this->i18n('default fingerprint')),
+                'text'          => '🆂 fp: ' . ($this->fingerprint('sing', $p) ?: $this->i18n('default fingerprint')),
                 'callback_data' => '/fingerprint sing',
             ],
             [
-                'text'          => 'mihomo: ' . ($this->fingerprint('clash', $p) ?: $this->i18n('default fingerprint')),
+                'text'          => '🅼 fp: ' . ($this->fingerprint('clash', $p) ?: $this->i18n('default fingerprint')),
                 'callback_data' => '/fingerprint clash',
             ],
         ];
