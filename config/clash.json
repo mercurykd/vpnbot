@@ -39,7 +39,8 @@
         "enable": true,
         "stack": "mixed",
         "dns-hijack": [
-            "any:53"
+            "any:53",
+            "tcp://any:53"
         ],
         "auto-route": true,
         "auto-detect-interface": true,
