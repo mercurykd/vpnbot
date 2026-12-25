@@ -12972,7 +12972,6 @@ DNS-over-HTTPS with IP:
                         'addruleset'    => true,
                         'createruleset' => [[
                             'name'     => $this->rulesetName($route, $base, (string) $tag, $add),
-                            'interval' => $set['interval'] ?? '60s',
                             'rules'    => array_values($rules),
                         ]],
                         'outbound'      => $tag,

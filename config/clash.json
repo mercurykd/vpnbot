@@ -103,7 +103,6 @@
             "type": "RULE-SET",
             "list": "~block~",
             "action": "REJECT",
-            "interval": 60,
             "behavior": "classical",
             "name": "block"
         },
@@ -111,7 +110,6 @@
             "type": "RULE-SET",
             "list": "~process~",
             "action": "PROXY",
-            "interval": 60,
             "behavior": "classical",
             "name": "process"
         },
@@ -119,7 +117,6 @@
             "type": "RULE-SET",
             "list": "~package~",
             "action": "PROXY",
-            "interval": 60,
             "behavior": "classical",
             "name": "package"
         },
@@ -127,7 +124,6 @@
             "type": "RULE-SET",
             "list": "~warp~",
             "action": "PROXY",
-            "interval": 60,
             "behavior": "classical",
             "name": "warp"
         },
@@ -135,7 +131,6 @@
             "type": "RULE-SET",
             "list": "~pac~",
             "action": "PROXY",
-            "interval": 60,
             "behavior": "classical",
             "name": "pac"
         },
@@ -143,7 +138,6 @@
             "type": "RULE-SET",
             "list": "~subnet~",
             "action": "PROXY",
-            "interval": 60,
             "behavior": "classical",
             "name": "subnet"
         },

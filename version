@@ -1,3 +1,6 @@
+25.12.2026 v2.35.8
+- mihomo/sing-box: из шаблонов config/clash.json и config/sing.json убрано поле `interval` у правил-списков (`~block~`, `~process~`, `~package~`, `~warp~`, `~pac~`, `~subnet~` в mihomo и `createruleset` в sing-box) — зашитые в шаблон 60 секунд больше не видны в origin-шаблоне; интервал обновления рулсетов берётся из настройки vless -> «обновление рулсетов» (`ruleset_interval` в pac.json), генерация эти поля и раньше игнорировала
+
 24.12.2026 v2.35.7
 - vless: интервал обновления рулсетов, которые бот собирает сам из списков (sing-box `createruleset`: pac/subnet/package/process/block/warp и mihomo-правила со списком), вынесен в настройку vless -> «обновление рулсетов»: кнопка в меню спрашивает время (60, 60s, 30m, 12h, 1d), значение лежит в pac.json (`ruleset_interval`, секунды), по умолчанию 60 как раньше; sing-box получает `update_interval` строкой, mihomo — `interval` в секундах, поле `interval` в шаблонах sing.json/clash.json для этих списков больше не используется; рулсеты из `rulessetlist` (со своим временем в ключе) не трогаются
 
