@@ -856,6 +856,9 @@ class Bot
             case preg_match('~^/fingerprintDefault$~', $this->input['callback'], $m):
                 $this->fingerprintsDefault();
                 break;
+            case preg_match('~^/rulesetInterval$~', $this->input['callback'], $m):
+                $this->rulesetIntervalAsk();
+                break;
             case preg_match('~^/templateCopy (\w+)(?: (.+))?$~', $this->input['callback'], $m):
                 $this->templateCopy($m[1], $m[2]);
                 break;
@@ -10402,6 +10405,13 @@ DNS-over-HTTPS with IP:
                 'callback_data' => '/xtlsfingerprints',
             ],
         ];
+        // интервал обновления rule-set'ов, которые бот собирает сам из списков
+        $data[] = [
+            [
+                'text'          => $this->i18n('ruleset interval') . ': ' . $this->rulesetIntervalTime($p),
+                'callback_data' => '/rulesetInterval',
+            ],
+        ];
         $on = $off = 0;
         foreach ($c['inbounds'][0]['settings']['clients'] as $k => $v) {
             if (!empty($v['off'])) {
@@ -13736,6 +13746,66 @@ DNS-over-HTTPS with IP:
         ];
     }
 
+    // интервал обновления rule-set'ов, которые бот собирает сам из списков
+    // (sing-box createruleset и mihomo-правила со списком): vless -> ruleset interval.
+    // Хранится в pac.json (`ruleset_interval`, секунды), по умолчанию 60.
+    public function rulesetIntervalSeconds(?array $pac = null): int
+    {
+        $pac = $pac ?? $this->getPacConf();
+        $sec = (int) ($pac['ruleset_interval'] ?? 0);
+        return $sec > 0 ? $sec : 60;
+    }
+
+    // то же в виде duration для sing-box (update_interval): 60s, 30m, 12h, 1d
+    public function rulesetIntervalTime(?array $pac = null): string
+    {
+        $sec = $this->rulesetIntervalSeconds($pac);
+        foreach (['d' => 86400, 'h' => 3600, 'm' => 60] as $unit => $size) {
+            if ($sec % $size === 0) {
+                return ($sec / $size) . $unit;
+            }
+        }
+        return $sec . 's';
+    }
+
+    // диалог настройки: спрашиваем интервал обновления рулсетов (60, 60s, 30m, 12h, 1d)
+    public function rulesetIntervalAsk()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} " . $this->i18n('ruleset interval prompt'),
+            $this->input['message_id'],
+            reply: $this->i18n('ruleset interval prompt'),
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message' => $this->input['message_id'],
+            'callback'      => 'setRulesetInterval',
+            'args'          => [],
+        ];
+    }
+
+    public function setRulesetInterval($text)
+    {
+        $text = trim((string) $text);
+        if (!preg_match('~^(\d+)([smhd]?)$~i', $text, $t)) {
+            $this->send($this->input['chat'], $this->i18n('wrong format'), $this->input['message_id']);
+            sleep(2);
+            $this->xray();
+            return;
+        }
+        $unit = strtolower($t[2] ?: 's');
+        $sec  = (int) $t[1] * ['s' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$unit];
+        if ($sec < 1) {
+            $this->send($this->input['chat'], $this->i18n('wrong format'), $this->input['message_id']);
+            sleep(2);
+            $this->xray();
+            return;
+        }
+        // больше 30 дней держать смысла нет
+        $this->patchPacConf(['ruleset_interval' => min($sec, 2592000)]);
+        $this->xray();
+    }
+
     // ключ rulessetlist: outbound[:behavior]:time:URL (behavior нужен mihomo, по умолчанию domain).
     // time — секунды голой цифрой (60) или с единицей: 60s, 30m, 12h, 1d.
     // 'time' — нормализованная строка длительности для sing-box (update_interval),
@@ -13814,8 +13884,9 @@ DNS-over-HTTPS with IP:
 
     public function clashRules($c, $uid, $domain)
     {
-        $scheme = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
-        $hash   = $this->getHashBot();
+        $scheme   = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
+        $hash     = $this->getHashBot();
+        $interval = $this->rulesetIntervalSeconds();
         foreach ($c['rules'] as $v) {
             if (array_key_exists('list', $v)) {
                 if ($v['type'] == 'RULE-SET') {
@@ -13849,7 +13920,8 @@ DNS-over-HTTPS with IP:
                             's' => $uid,
                             'r' => $v['name'],
                         ])),
-                        'interval' => $v['interval'],
+                        // интервал обновления задаётся настройкой vless -> ruleset interval
+                        'interval' => $interval,
                         'behavior' => $v['behavior'],
                         'format'   => 'yaml',
                     ];
@@ -13964,8 +14036,9 @@ DNS-over-HTTPS with IP:
 
     public function createRuleSet($route, $uid, $domain)
     {
-        $scheme = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
-        $hash   = $this->getHashBot();
+        $scheme   = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
+        $hash     = $this->getHashBot();
+        $interval = $this->rulesetIntervalTime();
 
         foreach ($route['rules'] as $k => $v) {
             if (!empty($v['createruleset'])) {
@@ -13981,7 +14054,8 @@ DNS-over-HTTPS with IP:
                             's' => $uid,
                             'r' => $r['name'],
                         ])),
-                        "update_interval" => $r['interval'],
+                        // интервал обновления задаётся настройкой vless -> ruleset interval
+                        "update_interval" => $interval,
                         "type"            => "remote",
                         "format"          => "binary",
                         // sing-box 1.14+: download_detour устарел (удаление в 1.16),

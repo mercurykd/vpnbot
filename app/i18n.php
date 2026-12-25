@@ -557,6 +557,14 @@ $i = [
         'en' => 'list fingerprints separated by commas',
         'ru' => 'перечислите отпечатки через запятую',
     ],
+    'ruleset interval'  => [
+        'en' => 'rule-set update',
+        'ru' => 'обновление рулсетов',
+    ],
+    'ruleset interval prompt'  => [
+        'en' => 'enter rule-set update interval (60s, 30m, 12h, 1d)',
+        'ru' => 'введите интервал обновления рулсетов (60s, 30m, 12h, 1d)',
+    ],
     'invalid fingerprints'  => [
         'en' => 'invalid fingerprints: latin letters, digits, - and _ only (uTLS names like chrome, firefox, edge)',
         'ru' => 'некорректные отпечатки: только латиница, цифры, - и _ (имена uTLS: chrome, firefox, edge)',
