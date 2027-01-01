@@ -14,5 +14,7 @@ function exit_log($debug)
 {
     $output            = ob_get_contents();
     $debug['response'] = json_decode($output, true) ?: $output;
-    file_put_contents('/logs/requests', "\n" . date('Y-m-d H:i:s') . "\n" . var_export($debug, true) . "\n", FILE_APPEND);
+    // отладочный дамп запросов идёт в stderr процесса (docker -> Vector -> Loki),
+    // файла /logs/requests больше нет
+    error_log(var_export($debug, true));
 }

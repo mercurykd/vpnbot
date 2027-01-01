@@ -1,0 +1,59 @@
+# Loki (single binary, filesystem storage, без авторизации — доступ только из docker-сети).
+# Единственный потребитель: страница логов (app/webapp/loki-viewer.html), запросы к Loki идут
+# через nginx: /logs<hash>/api/... -> http://loki:3100/loki/api/v1/... (порт 3100 наружу не открыт).
+# Логи пишут все контейнеры в stdout/stderr, туда их забирает Vector (config/vector.toml).
+auth_enabled: false
+
+server:
+  http_listen_address: 0.0.0.0
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: info
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-04-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+storage_config:
+  tsdb_shipper:
+    active_index_directory: /loki/tsdb-index
+    cache_location: /loki/tsdb-cache
+  filesystem:
+    directory: /loki/chunks
+
+# срок хранения логов (ретенция): 168h = 7 дней. Уменьшить/увеличить — здесь,
+# затем `docker compose up -d loki` (компактор читает настройку при старте)
+limits_config:
+  retention_period: 168h
+  allow_structured_metadata: true
+  ingestion_rate_mb: 16
+  ingestion_burst_size_mb: 32
+
+compactor:
+  working_directory: /loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+  delete_request_store: filesystem
+
+analytics:
+  reporting_enabled: false

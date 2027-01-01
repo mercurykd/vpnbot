@@ -309,13 +309,29 @@ $i = [
         'en' => 'logs',
         'ru' => 'логи',
     ],
-    'log rotation'  => [
-        'en' => 'log rotation',
-        'ru' => 'ротация логов',
+    'logs retention'  => [
+        'en' => 'retention',
+        'ru' => 'хранение',
     ],
-    'log rotation prompt'  => [
-        'en' => 'enter the log retention in days (0 - disable rotation)',
-        'ru' => 'введите срок хранения логов в днях (0 — выключить ротацию)',
+    'logs retention prompt'  => [
+        'en' => 'enter the log retention in days (1-3650)',
+        'ru' => 'введите срок хранения логов в днях (1–3650)',
+    ],
+    'logs retention applied'  => [
+        'en' => 'retention: %s days, loki restarted',
+        'ru' => 'хранение: %s дн., loki перезапущен',
+    ],
+    'logs retention failed'  => [
+        'en' => 'failed to apply retention, see logs',
+        'ru' => 'не удалось применить срок хранения, см. логи',
+    ],
+    'logs retention hint'  => [
+        'en' => 'loki keeps entries for the retention period, older ones are removed by the compactor (with up to ~2h delay)',
+        'ru' => 'Loki хранит записи указанное число дней, более старые удаляет компактор (с задержкой до ~2 ч)',
+    ],
+    'custom'  => [
+        'en' => 'custom',
+        'ru' => 'своё число',
     ],
     'days'  => [
         'en' => 'days',

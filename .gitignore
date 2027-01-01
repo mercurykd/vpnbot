@@ -1,8 +1,9 @@
 /app/config.php
 /certs/*
 !/certs/.gitkeep
-/logs/*
-!/logs/.gitkeep
+# логи контейнеров больше не пишутся в ./logs (stdout/stderr -> Vector -> Loki);
+# папка осталась от прежней версии и игнорируется целиком
+/logs/
 /ssh/*
 !/ssh/.gitkeep
 /app/zaprelists/*

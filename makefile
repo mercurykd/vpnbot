@@ -74,6 +74,10 @@ turn: # консоль vk-turn-proxy (мост через TURN VK)
 	docker compose exec turn /bin/sh
 call: # консоль whitelist-bypass (creator'ы на VPS)
 	docker compose exec call /bin/sh
+loki: # логи Loki (в образе distroless нет shell — смотрим только вывод контейнера)
+	docker compose logs -f loki
+vector: # консоль Vector (сбор логов контейнеров в Loki)
+	docker compose exec vector /bin/sh
 reset:
 	make d
 	git reset --hard

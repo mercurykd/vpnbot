@@ -63,7 +63,8 @@ while true; do
         [ -n "$resources" ] && args="$args --resources $resources"
         [ -n "$cookies" ] && args="$args --cookies $cookies"
         [ -n "$link" ] && args="$args $linkflag $link"
-        $bin $args >>/logs/call 2>&1 &
+        # логи идут в stdout/stderr контейнера: docker -> Vector -> Loki
+        $bin $args &
         pids="$pids $!"
         i=$((i + 1))
     done

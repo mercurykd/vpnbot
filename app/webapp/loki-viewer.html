@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>logs</title>
+<!-- опционально: тема/разворот в телеграм-вебаппе; без него страница тоже работает -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    display: flex; flex-direction: column;
+    height: 100vh; height: 100dvh; overflow: hidden;
+    font: 13px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b1220; color: #dbe4f0;
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 8px; background: rgba(127, 127, 127, .10);
+    border-bottom: 1px solid rgba(127, 127, 127, .25);
+  }
+  select, input, button { font: inherit; color: inherit; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid rgba(127, 127, 127, .35); background: rgba(127, 127, 127, .12); }
+  button { cursor: pointer; }
+  button.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  #ranges { display: flex; gap: 4px; flex-wrap: wrap; }
+  #q { flex: 1 1 130px; min-width: 110px; }
+  #status { padding: 4px 8px; font-size: 11px; opacity: .65;
+    border-bottom: 1px solid rgba(127, 127, 127, .18); }
+  #list { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #more { padding: 10px; text-align: center; font-size: 12px; opacity: .6; }
+  #more.bad { color: #fca5a5; opacity: 1; white-space: pre-wrap; }
+  #sentinel { height: 1px; }
+  .row { display: flex; gap: 8px; padding: 2px 8px; border-left: 2px solid transparent;
+    white-space: pre-wrap; overflow-wrap: anywhere; }
+  .row:nth-child(odd) { background: rgba(127, 127, 127, .045); }
+  .ts { flex: 0 0 auto; opacity: .55; }
+  .src { flex: 0 0 auto; opacity: .55; width: 1.1em; }
+  .msg { flex: 1 1 auto; }
+  .row { cursor: pointer; }
+  /* stderr (метка stream="stderr" из docker) — янтарная полоса и маркер "!" */
+  .row.stderr { border-left-color: #f59e0b; }
+  .src.stderr { color: #f59e0b; opacity: .95; }
+  /* текст с ERROR/FATAL/PANIC важнее: красный перекрывает янтарный */
+  .row.err { border-left-color: #ef4444; background: rgba(239, 68, 68, .10); }
+  .row.warn { border-left-color: #eab308; }
+  .row.copied { background: rgba(16, 185, 129, .22); }
+  #toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    padding: 6px 12px; border-radius: 8px; font-size: 12px; white-space: nowrap;
+    background: rgba(0, 0, 0, .82); color: #fff; opacity: 0; pointer-events: none;
+    transition: opacity .15s;
+  }
+  #toast.on { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <select id="svc" title="сервис"></select>
+  <select id="stream" title="поток (stdout / stderr)">
+    <option value="">все потоки</option>
+    <option value="stdout">stdout</option>
+    <option value="stderr">stderr</option>
+  </select>
+  <span id="ranges"></span>
+  <input id="q" placeholder="поиск (|=)" autocomplete="off" spellcheck="false">
+  <button id="copyall" title="скопировать всё загруженное">⧉</button>
+  <button id="reload" title="обновить">⟳</button>
+</header>
+<div id="status"></div>
+<div id="list">
+  <div id="more"></div>
+  <div id="sentinel"></div>
+</div>
+<div id="toast"></div>
+<script>
+(function () {
+  'use strict';
+
+  var PAGE = 500;                                   // строк на страницу (Loki limit)
+  var MAX_ROWS = 20000;                             // предохранитель по DOM
+  var RANGES = [['15m', 15 * 60e3], ['1h', 3600e3], ['6h', 6 * 3600e3], ['24h', 24 * 3600e3], ['7d', 7 * 24 * 3600e3]];
+  var ANSI = /\u001b\[[0-9;]*[a-zA-Z]|\u001b\][^\u0007]*\u0007|\u001b[()][A-Z]|\u001b[0-9;]*[mGKHk]|ESC\[[0-9;]*[a-zA-Z]/g;
+
+  var svcSel = document.getElementById('svc');
+  var streamSel = document.getElementById('stream');
+  var rangesEl = document.getElementById('ranges');
+  var qEl = document.getElementById('q');
+  var reloadEl = document.getElementById('reload');
+  var statusEl = document.getElementById('status');
+  var listEl = document.getElementById('list');
+  var moreEl = document.getElementById('more');
+  var sentinelEl = document.getElementById('sentinel');
+  var copyAllEl = document.getElementById('copyall');
+  var toastEl = document.getElementById('toast');
+
+  // страница открывается как /logs<hash>/, но на всякий случай приводим к слэшу
+  var BASE = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+
+  var st = {
+    svc: '', stream: '', range: 3600e3, rangeName: '1h', needle: '',
+    oldest: null, done: false, loading: false, gen: 0, total: 0, seen: {}
+  };
+
+  try {
+    var tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      var tp = tg.themeParams || {};
+      if (tp.bg_color) document.body.style.background = tp.bg_color;
+      if (tp.text_color) document.body.style.color = tp.text_color;
+    }
+  } catch (e) { /* без телеграма страница тоже работает */ }
+
+  function nsNow() { return BigInt(Date.now()) * 1000000n; }
+
+  function api(path, params) {
+    var url = BASE + 'api/' + path + '?' + new URLSearchParams(params).toString();
+    return fetch(url, { headers: { Accept: 'application/json' } }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (j) {
+        if (!r.ok || !j || j.status === 'error') {
+          throw new Error((j && j.error) || ('HTTP ' + r.status));
+        }
+        return j;
+      });
+    });
+  }
+
+  function buildQuery() {
+    // поток (stdout/stderr) — метка stream от docker: {service="x", stream="stderr"}
+    var sel = (st.svc ? '{service="' + st.svc + '"' : '{job="vpnbot"')
+      + (st.stream ? ', stream="' + st.stream + '"' : '')
+      + '}';
+    var n = st.needle.trim();
+    return n ? sel + ' |= ' + JSON.stringify(n) : sel;
+  }
+
+  function cmpTs(a, b) {
+    if (a.ts.length !== b.ts.length) return b.ts.length - a.ts.length;
+    return a.ts < b.ts ? 1 : (a.ts > b.ts ? -1 : 0);
+  }
+
+  function clean(s) { return String(s).replace(ANSI, ''); }
+
+  function levelClass(s) {
+    if (/\b(ERROR|ERR|FATAL|PANIC|CRITICAL)\b/i.test(s)) return ' err';
+    if (/\b(WARN|WARNING)\b/i.test(s)) return ' warn';
+    return '';
+  }
+
+  function pad(n, w) { n = String(n); while (n.length < (w || 2)) n = '0' + n; return n; }
+
+  function fmtTs(ns) {
+    var d = new Date(Number(BigInt(ns) / 1000000n));
+    var t = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.' + pad(d.getMilliseconds(), 3);
+    return st.range >= 24 * 3600e3 ? (pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + t) : t;
+  }
+
+  // полное время для «скопировать всё» — с датой, чтобы вставленный текст был однозначным
+  function fmtTsFull(ns) {
+    var d = new Date(Number(BigInt(ns) / 1000000n));
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.' + pad(d.getMilliseconds(), 3);
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.className = 'on';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.className = ''; }, 1600);
+  }
+
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) { /* нет доступа к буферу */ }
+    ta.remove();
+    return true;
+  }
+
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(function () { return true; },
+          function () { return legacyCopy(text); });
+      }
+    } catch (e) { /* ниже — fallback */ }
+    return Promise.resolve(legacyCopy(text));
+  }
+
+  function render(rows) {
+    var frag = document.createDocumentFragment();
+    rows.forEach(function (r) {
+      var el = document.createElement('div');
+      var isErrStream = r.src === 'stderr';
+      el.className = 'row' + levelClass(r.line) + (isErrStream ? ' stderr' : '');
+      var ts = document.createElement('span');
+      ts.className = 'ts';
+      ts.textContent = fmtTs(r.ts);
+      var src = document.createElement('span');
+      src.className = 'src' + (isErrStream ? ' stderr' : '');
+      src.textContent = isErrStream ? '!' : '·';   // stdout / stderr (метка stream из docker)
+      src.title = isErrStream ? 'stderr' : 'stdout';
+      var msg = document.createElement('span');
+      msg.className = 'msg';
+      var txt = clean(r.line);
+      msg.textContent = txt;
+      el.dataset.msg = txt;                                   // тап по строке копирует это
+      el.dataset.full = fmtTsFull(r.ts) + ' ' + txt;          // для «скопировать всё»
+      el.title = 'нажмите, чтобы скопировать';
+      el.appendChild(ts);
+      el.appendChild(src);
+      el.appendChild(msg);
+      frag.appendChild(el);
+    });
+    listEl.insertBefore(frag, moreEl);
+  }
+
+  function setMore(text, bad) {
+    moreEl.textContent = text || '';
+    moreEl.className = bad ? 'bad' : '';
+  }
+
+  function updateStatus() {
+    statusEl.textContent = 'сервис: ' + (st.svc || 'все') +
+      (st.stream ? ' · поток: ' + st.stream : '') +
+      ' · период: ' + st.rangeName +
+      ' · строк: ' + st.total + (st.done && st.total ? ' · это всё' : '');
+  }
+
+  function load(reset) {
+    if (!reset && (st.loading || st.done || st.total >= MAX_ROWS)) return;
+    var gen = reset ? ++st.gen : st.gen;
+    st.loading = true;
+
+    if (reset) {
+      st.done = false;
+      st.oldest = null;
+      st.total = 0;
+      st.seen = {};
+      Array.prototype.slice.call(listEl.querySelectorAll('.row')).forEach(function (el) { el.remove(); });
+      updateStatus();
+    }
+    setMore('загрузка…');
+
+    var end = nsNow();
+    var start = end - BigInt(st.range) * 1000000n;
+    if (!reset && st.oldest) end = BigInt(st.oldest) - 1n;   // Loki отдаёт по end включительно
+
+    return api('query_range', {
+      query: buildQuery(),
+      limit: String(PAGE),
+      direction: 'backward',
+      start: start.toString(),
+      end: end.toString()
+    }).then(function (j) {
+      if (gen !== st.gen) return;
+      var rows = [];
+      ((j.data && j.data.result) || []).forEach(function (stream) {
+        var src = (stream.stream && stream.stream.stream) || '';
+        (stream.values || []).forEach(function (v) {
+          var key = v[0] + ' ' + v[1];
+          if (st.seen[key]) return;
+          st.seen[key] = 1;
+          rows.push({ ts: v[0], line: v[1], src: src });
+        });
+      });
+      rows.sort(cmpTs);
+      render(rows);
+      if (rows.length) st.oldest = rows[rows.length - 1].ts;
+      st.total += rows.length;
+      if (rows.length < PAGE || st.total >= MAX_ROWS) st.done = true;
+      setMore(st.done ? (st.total ? 'логи за выбранный период закончились' : 'ничего не найдено') : '');
+      updateStatus();
+    }).catch(function (e) {
+      if (gen !== st.gen) return;
+      setMore('ошибка: ' + e.message, true);
+    }).then(function () {
+      if (gen === st.gen) st.loading = false;
+    });
+  }
+
+  function loadServices() {
+    var end = nsNow();
+    var start = end - BigInt(7 * 24 * 3600 * 1000) * 1000000n;   // метки — за неделю (ретенция Loki)
+    return api('label/service/values', { start: start.toString(), end: end.toString() })
+      .then(function (j) {
+        var vals = (j.data || []).slice().sort();
+        svcSel.textContent = '';
+        svcSel.appendChild(new Option('все сервисы', ''));
+        vals.forEach(function (v) { svcSel.appendChild(new Option(v, v)); });
+        svcSel.value = st.svc;
+      })
+      .catch(function (e) { setMore('ошибка списка сервисов: ' + e.message, true); });
+  }
+
+  RANGES.forEach(function (r) {
+    var b = document.createElement('button');
+    b.textContent = r[0];
+    b.className = r[0] === st.rangeName ? 'on' : '';
+    b.onclick = function () {
+      st.range = r[1];
+      st.rangeName = r[0];
+      Array.prototype.slice.call(rangesEl.querySelectorAll('button')).forEach(function (x) {
+        x.className = x === b ? 'on' : '';
+      });
+      load(true);
+    };
+    rangesEl.appendChild(b);
+  });
+
+  svcSel.onchange = function () { st.svc = svcSel.value; load(true); };
+  streamSel.onchange = function () { st.stream = streamSel.value; load(true); };
+  reloadEl.onclick = function () { st.needle = qEl.value || ''; loadServices(); load(true); };
+  qEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { st.needle = qEl.value || ''; load(true); }
+  });
+
+  new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) load(false); });
+  }, { root: listEl, rootMargin: '800px 0px' }).observe(sentinelEl);
+
+  // тап по строке — копируем сам лог (если пользователь в этот момент выделяет текст, не мешаем)
+  listEl.addEventListener('click', function (e) {
+    var sel = '';
+    try { sel = String(window.getSelection ? window.getSelection() : ''); } catch (err) { sel = ''; }
+    if (sel) return;
+    var row = e.target && e.target.closest ? e.target.closest('.row') : null;
+    if (!row || !row.dataset.msg) return;
+    copyText(row.dataset.msg).then(function () {
+      row.classList.add('copied');
+      setTimeout(function () { row.classList.remove('copied'); }, 700);
+      toast('лог скопирован');
+    });
+  });
+
+  // всё, что загружено в список — в порядке отображения (новые сверху), с датой и временем
+  copyAllEl.onclick = function () {
+    var rows = Array.prototype.slice.call(listEl.querySelectorAll('.row'));
+    if (!rows.length) { toast('нечего копировать'); return; }
+    var out = rows.map(function (el) { return el.dataset.full || ''; }).join('\n');
+    copyText(out).then(function () { toast('скопировано строк: ' + rows.length); });
+  };
+
+  loadServices().then(function () { load(true); });
+})();
+</script>
+</body>
+</html>

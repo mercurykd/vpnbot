@@ -20,4 +20,5 @@ filtering:
   safe_search:
     enabled: false
 log:
-  file: /logs/adguard
+  # пустой file: AdGuard Home пишет логи в stdout контейнера (docker -> Vector -> Loki)
+  file: ""

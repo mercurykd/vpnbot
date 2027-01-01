@@ -1,0 +1,53 @@
+# Vector: забирает логи контейнеров через Docker API (все сервисы пишут в stdout/stderr)
+# и отправляет их в Loki. Метки Loki: service (роль контейнера), stream (stdout/stderr), job.
+data_dir = "/var/lib/vector"
+
+[sources.docker]
+type = "docker_logs"
+docker_host = "unix:///var/run/docker.sock"
+
+# только контейнеры бота: container_name = <роль>-<версия> (upstream-, nginx-, php-, xray- ...).
+# ВНИМАНИЕ: в VRL регулярки пишутся только в одинарных кавычках (r'...'), двойные — синтаксическая ошибка
+[transforms.vpnbot]
+type = "filter"
+inputs = ["docker"]
+condition = '''
+  name = to_string(.container_name) ?? ""
+  match(name, r'(^|/)(upstream|nginx|php|service|wireguard|wireguard1|adguard|mtproto|xray|openconnect|naive|shadowsocks|dnstt|hysteria|turn|call|proxy|warp)-')
+'''
+
+# service = роль без версии: "nginx-2.35.8" -> "nginx"
+# (без $ в конце: Vector подставляет в конфиг переменные окружения по $NAME, якорь тут не нужен:
+#  жадный .* и так съедает всё до конца строки)
+[transforms.prepare]
+type = "remap"
+inputs = ["vpnbot"]
+source = '''
+  .service = replace(to_string(.container_name) ?? "unknown", r'-.*', "")
+'''
+
+[sinks.loki]
+type = "loki"
+inputs = ["prepare"]
+# Loki поднимается первым в каскаде (loki -> vector -> php -> остальные), а если он ещё
+# не готов — Vector сам повторит отправку (retry), данные не теряются
+endpoint = "http://loki:3100"
+compression = "gzip"
+
+# в строку лога идёт только message (codec = text), метки — отдельно
+[sinks.loki.encoding]
+codec = "text"
+
+[sinks.loki.labels]
+service = "{{ service }}"
+stream = "{{ stream }}"
+job = "vpnbot"
+
+[sinks.loki.batch]
+max_bytes = 1048576
+timeout_secs = 2
+
+[sinks.loki.buffer]
+type = "memory"
+max_events = 5000
+when_full = "drop_newest"

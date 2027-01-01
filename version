@@ -1,3 +1,11 @@
+25.12.2026 v2.36
+- логирование переделано: все контейнеры пишут в stdout/stderr, вместо файлов в `./logs` — Vector (`config/vector.toml`) + Loki (`config/loki.yaml`, хранение 7 дней)
+- раздел logs в Settings: кнопка «логи: <занято>» открывает web app логов (своя страница: сервис, поток stdout/stderr, период, поиск, копирование, автоподгрузка скроллом), «retention: <N>d» — экран смены срока хранения; доступ только из вебаппа телеграма (cookie `c`, как у adguard)
+- убраны: меню файлов логов, автоочистка, ротация по дням, «clean logs»
+- IP-бан и ip_limit читают логи контейнеров через docker api
+- новые контейнеры `loki` и `vector`, каскад запуска loki -> vector -> php -> остальные
+- фикс `cloakNginx()`: `$1` в rewrite внутри domain-вхоста больше не съедается
+
 25.12.2026 v2.35.8
 - mihomo/sing-box: из шаблонов config/clash.json и config/sing.json убрано поле `interval` у правил-списков (`~block~`, `~process~`, `~package~`, `~warp~`, `~pac~`, `~subnet~` в mihomo и `createruleset` в sing-box) — зашитые в шаблон 60 секунд больше не видны в origin-шаблоне; интервал обновления рулсетов берётся из настройки vless -> «обновление рулсетов» (`ruleset_interval` в pac.json), генерация эти поля и раньше игнорировала
 

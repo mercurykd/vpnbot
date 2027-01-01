@@ -11,9 +11,14 @@ class Bot
     public $file;
     public $dns;
     public $mtu;
-    public $logs;
     public $reg;
     public $pool;
+    // compose-сервисы, логи которых ищет IP-бан (searchIp)
+    public $logServices = [];
+    // кеш логов контейнеров в рамках одного запроса: [ключ => [текст, время]]
+    public $logCache = [];
+    // кеш размера тома Loki: [время, байты|null] — /system/df не дёргаем на каждый рендер меню
+    public $lokiSize = [];
     public $hwid;
     public $api;
     public $clients;
@@ -31,8 +36,6 @@ class Bot
     public $time2;
     public $time3;
     public $time_xray_stats;
-    // последний проход ретенции логов по датам (скан файлов построчно — не на каждый тик)
-    public $time_logs;
     public $admin;
     public $ports;
     public $containers = [];
@@ -61,11 +64,21 @@ class Bot
         $this->adguard  = '/config/AdGuardHome.yaml';
         $this->update   = '/update/json';
         $this->hwid     = '/config/hwid.json';
-        $this->logs = [
-            'nginx_default_access',
-            'nginx_domain_access',
-            'upstream_access',
-            'xray',
+        $this->logServices = [
+            'up',
+            'ng',
+            'xr',
+            'ad',
+            'tg',
+            'hy',
+            'dnstt',
+            'call',
+            'turn',
+            'ss',
+            'proxy',
+            'wp',
+            'oc',
+            'np',
         ];
         $this->reg = '~' . implode('|', [
             'GET / HTTP',
@@ -175,12 +188,14 @@ class Bot
     public function sd($var, $log = false, $json = false, $raw = false)
     {
         if ($log) {
+            // отладочный дамп теперь идёт в stderr процесса (docker -> Vector -> Loki),
+            // файла /logs/debug больше нет
             if ($json) {
-                file_put_contents('/logs/debug', json_encode($var, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                error_log((string) json_encode($var, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             } elseif ($raw) {
-                file_put_contents('/logs/debug', $var);
+                error_log((string) $var);
             } else {
-                file_put_contents('/logs/debug', var_export($var, true));
+                error_log(var_export($var, true));
             }
         } else {
             $this->send($this->input['chat'], var_export($var, true), $this->input['message_id']);
@@ -292,6 +307,15 @@ class Bot
             case preg_match('~^/ports$~', $this->input['callback'], $m):
                 $this->ports();
                 break;
+            case preg_match('~^/lokiMenu$~', $this->input['callback'], $m):
+                $this->lokiMenu();
+                break;
+            case preg_match('~^/lokiRetention (\d+)$~', $this->input['callback'], $m):
+                $this->lokiRetentionSet((int) $m[1]);
+                break;
+            case preg_match('~^/lokiRetentionCustom$~', $this->input['callback'], $m):
+                $this->lokiRetentionAsk();
+                break;
             case preg_match('~^/analysisIp(?:\s(\d+))?$~', $this->input['callback'], $m):
                 $this->analysisIp(($m[1] ?? 0) ?: 0);
                 break;
@@ -303,9 +327,6 @@ class Bot
                 break;
             case preg_match('~^/denyList (.+?)(?:\s(\d))?$~', $this->input['callback'], $m):
                 $this->denyList($m[1], $m[2] ?: 0);
-                break;
-            case preg_match('~^/cleanLogs (.+?)(?:\s(1))?$~', $this->input['callback'], $m):
-                $this->cleanLogs($m[1], $m[2]);
                 break;
             case preg_match('~^/allowIp (.+?) (\d+)(?:\s(\d+))?$~', $this->input['callback'], $m):
                 $this->allowIp($m[1], $m[2], $m[3]);
@@ -475,7 +496,9 @@ class Bot
                 $this->getMirror();
                 break;
             case preg_match('~^/logs$~', $this->input['callback'], $m):
-                $this->logs();
+                // старые сообщения с кнопкой «логи» (до переноса в Settings) — просто
+                // перерисовываем настройки, где теперь web app-кнопка логов
+                $this->menu('config');
                 break;
             case preg_match('~^/dnstt$~', $this->input['callback'] ?: $this->input['message'], $m):
                 $this->dnstt();
@@ -497,18 +520,6 @@ class Bot
                 break;
             case preg_match('~^/setdnsttPassword (\w+)$~', $this->input['callback'], $m):
                 $this->setdnsttPassword($m[1]);
-                break;
-            case preg_match('~^/getLog (?P<arg>\d+(?:_(?:-)?\d+)?)$~', $this->input['callback'], $m):
-                $this->getLog(...explode('_', $m['arg']));
-                break;
-            case preg_match('~^/clearLog (?P<arg>\d+(?:_(?:-)?\d+)?)$~', $this->input['callback'], $m):
-                $this->clearLog(...explode('_', $m['arg']));
-                break;
-            case preg_match('~^/cleanLog$~', $this->input['callback'], $m):
-                $this->cleanLog();
-                break;
-            case preg_match('~^/delLog (?P<arg>\d+(?:_(?:-)?\d+)?)$~', $this->input['callback'], $m):
-                $this->delLog(...explode('_', $m['arg']));
                 break;
             case preg_match('~^/debug$~', $this->input['message'], $m):
                 $this->debug();
@@ -882,12 +893,6 @@ class Bot
                 break;
             case preg_match('~^/changeFakeDomain$~', $this->input['callback'], $m):
                 $this->changeFakeDomain();
-                break;
-            case preg_match('~^/autoCleanLogs$~', $this->input['callback'], $m):
-                $this->autoCleanLogs();
-                break;
-            case preg_match('~^/logRotate$~', $this->input['callback'], $m):
-                $this->logRotate();
                 break;
             case preg_match('~^/selfFakeDomain$~', $this->input['callback'], $m):
                 $this->selfFakeDomain();
@@ -2345,7 +2350,9 @@ class Bot
     public function restartXray($c, $norestart = false)
     {
         $c['inbounds'][0]['settings']['clients'] = array_values($c['inbounds'][0]['settings']['clients']);
-        $c['log']['access'] = '/logs/xray';
+        // access/error логи ядра не пишем в файл: пустой "access" в конфиге xray = вывод в
+        // stdout контейнера (docker -> Vector -> Loki)
+        unset($c['log']['access'], $c['log']['error']);
         foreach ($c['inbounds'] as $v) {
             if ($v['tag'] == 'api') {
                 $api = true;
@@ -2439,7 +2446,7 @@ class Bot
             $this->collectSession();
             file_put_contents('/config/xray.json', json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             $this->dockerExec('pkill xray', 'xr');
-            $this->dockerExec('xray run -config /xray.json', 'xr', false, '/logs/xray');
+            $this->dockerExec('xray run -config /xray.json', 'xr', false);
         } else {
             file_put_contents('/config/xray.json', json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         }
@@ -2868,7 +2875,7 @@ class Bot
         $c['auth']['password'] = $pac['hysteria_pass'] ?? '';
         yaml_emit_file('/config/hysteria.yaml', $c);
         if (!empty($pac['hysteria_pass'])) {
-            $this->dockerExec('hysteria server -c /config/hysteria.yaml', 'hy', false, '/logs/hysteria');
+            $this->dockerExec('hysteria server -c /config/hysteria.yaml', 'hy', false);
         }
     }
 
@@ -3163,12 +3170,8 @@ class Bot
             $this->shutdownClientXr();
             $this->checkVersion();
             $this->checkBackup();
-            $this->checkLogs();
-            // ретенция логов по датам: скан файлов построчно небыстрый, поэтому раз в 10 минут
-            if (empty($this->time_logs) || time() - $this->time_logs >= 600) {
-                $this->time_logs = time();
-                $this->rotateLogs();
-            }
+            // ретенцию логов держит Loki (limits_config.retention_period в config/loki.yaml),
+            // чистить и ротировать файлы в /logs больше не нужно
             $this->checkResetXrayStats();
             $this->checkCert();
             $this->autoAnalyzeLogs();
@@ -3308,7 +3311,7 @@ class Bot
                 }
             }
         } catch (Exception $e) {
-            file_put_contents('/logs/php_error', $e->getMessage());
+            error_log('autoAnalyzeLogs: ' . $e->getMessage());
         }
     }
 
@@ -3376,39 +3379,6 @@ class Bot
                     foreach ($c['admin'] as $admin) {
                         $this->send($admin, "vless: reset stats");
                     }
-                }
-            }
-        }
-    }
-
-    public function checkLogs()
-    {
-        $c = $this->getPacConf();
-        if (!empty($c['autocleanlogs'])) {
-            $now = time();
-            [$start, $period] = explode('/', $c['autocleanlogs']);
-            $start  = strtotime(trim($start));
-            $period = strtotime(trim($period), 0);
-
-            if (
-                !empty($start)
-                && !empty($period)
-                && $now >= $start
-            ) {
-                // Вычисляем, сколько полных периодов прошло с момента start
-                $elapsed = $now - $start;
-                $periodsElapsed = floor($elapsed / $period);
-
-                // Время последней плановой очистки логов
-                $lastScheduledClean = $start + ($periodsElapsed * $period);
-
-                // Проверяем, делали ли уже очистку в этом периоде
-                $lastCleanTime = $c['last_clean_logs_time'] ?? 0;
-
-                // Если последняя очистка была сделана до начала текущего периода - делаем очистку
-                if ($lastCleanTime < $lastScheduledClean) {
-                    $this->patchPacConf(['last_clean_logs_time' => $now]);
-                    $this->cleanLog();
                 }
             }
         }
@@ -4433,7 +4403,8 @@ class Bot
 
     public function upload($name, $code, $chat = false)
     {
-        $path = "/logs/$name";
+        // /logs больше не общий том контейнеров: временный файл кладём в /tmp
+        $path = "/tmp/$name";
         file_put_contents($path, $code);
         $r = $this->sendFile(
             $chat ?: $this->input['chat'],
@@ -4573,7 +4544,7 @@ class Bot
                 $adguardClient = $conf['adguardkey'] ? "-d {$conf['adguardkey']}.{$conf['domain']}" : '';
                 $oc = $this->getHashSubdomain('oc');
                 $np = $this->getHashSubdomain('np');
-                exec("certbot certonly --force-renew --preferred-chain 'ISRG Root X1' -n --agree-tos --email mail@{$conf['domain']} -d {$conf['domain']}" . ($oc ? " -d $oc.{$conf['domain']}" : '') . ($np ? " -d $np.{$conf['domain']}" : '') . " $adguardClient --webroot -w /certs/ --logs-dir /logs --max-log-backups 0 2>&1", $out, $code);
+                exec("certbot certonly --force-renew --preferred-chain 'ISRG Root X1' -n --agree-tos --email mail@{$conf['domain']} -d {$conf['domain']}" . ($oc ? " -d $oc.{$conf['domain']}" : '') . ($np ? " -d $np.{$conf['domain']}" : '') . " $adguardClient --webroot -w /certs/ --logs-dir /tmp --max-log-backups 0 2>&1", $out, $code);
                 if ($code > 0) {
                     $this->send($this->input['chat'], "ERROR\n" . implode("\n", $out));
                     break;
@@ -7843,7 +7814,7 @@ DNS-over-HTTPS with IP:
             if (!file_exists('/config/dnstt/server.key')) {
                 $this->dockerExec("dnstt-server -gen-key -privkey-file /dnstt/server.key -pubkey-file /dnstt/server.pub", 'dnstt');
             }
-            $this->dockerExec("dnstt-server -udp :53 -privkey-file /dnstt/server.key {$c['dnsttDomain']} 127.0.0.1:22", 'dnstt' , false, '/logs/dnstt');
+            $this->dockerExec("dnstt-server -udp :53 -privkey-file /dnstt/server.key {$c['dnsttDomain']} 127.0.0.1:22", 'dnstt', false);
         }
     }
 
@@ -8853,39 +8824,39 @@ DNS-over-HTTPS with IP:
         return ($ipDecimal & $netmaskDecimal) == ($rangeDecimal & $netmaskDecimal);
     }
 
-    public function suspicious($regexp, $file, $ranges, $title, $reverse = false)
+    // подозрительные строки логов контейнера: $regexp — «нормальная» строка (см. $this->reg),
+    // $reverse = true — ищем НЕ совпадающие с ней; $ranges — массив сетей (совпавшие исключаем)
+    // или одна сеть-строка (ищем только по ней). Файлов в /logs больше нет — строки берём из
+    // лога контейнера (docker api, stdout/stderr).
+    public function suspicious($regexp, string $service, $ranges, $title, $reverse = false)
     {
-        if ($r = fopen($file, 'r')) {
-            while (feof($r) === false) {
-                $l = fgets($r);
-                if (preg_match('~(\d+\.\d+\.\d+\.\d+)~', $l, $m)) {
-                    if ($reverse xor preg_match($regexp, $l)) {
-                        if (is_array($ranges)) {
-                            $flag = true;
-                            foreach ($ranges as $range) {
-                                if ($this->ipInRange($m[1], $range)) {
-                                    $flag = false;
-                                    break;
-                                }
+        foreach ($this->containerLogLines($service) as $l) {
+            if (preg_match('~(\d+\.\d+\.\d+\.\d+)~', $l, $m)) {
+                if ($reverse xor preg_match($regexp, $l)) {
+                    if (is_array($ranges)) {
+                        $flag = true;
+                        foreach ($ranges as $range) {
+                            if ($this->ipInRange($m[1], $range)) {
+                                $flag = false;
+                                break;
                             }
-                            if ($flag) {
-                                $ret[$m[1]][] = [
-                                    'title' => $title,
-                                    'log'   => $l,
-                                ];
-                            }
-                        } else {
-                            if ($this->ipInRange($m[1], $ranges)) {
-                                $ret[$m[1]][] = [
-                                    'title' => $title,
-                                    'log'   => $l,
-                                ];
-                            }
+                        }
+                        if ($flag) {
+                            $ret[$m[1]][] = [
+                                'title' => $title,
+                                'log'   => $l,
+                            ];
+                        }
+                    } else {
+                        if ($this->ipInRange($m[1], $ranges)) {
+                            $ret[$m[1]][] = [
+                                'title' => $title,
+                                'log'   => $l,
+                            ];
                         }
                     }
                 }
             }
-            fclose($r);
         }
         return $ret ?: [];
     }
@@ -8901,53 +8872,31 @@ DNS-over-HTTPS with IP:
                 }
             }
         }
-        if ($r = fopen('/logs/nginx_tlgrm_access', 'r')) {
-            while (feof($r) === false) {
-                $l = fgets($r);
-                if (preg_match('~(\d+\.\d+\.\d+\.\d+)~', $l, $m)) {
-                    if (!in_array("{$m[1]}/32", $xr)) {
-                        $xr[] = "{$m[1]}/32";
-                    }
+        // «свои» IP: кто ходил в /tlgrm... (доступ к боту) и /dns-query (DoH), плюс кто
+        // принят ядром xray. Access-логи nginx лежат в общем логе контейнера nginx, поэтому
+        // отбираем строки по пути: иначе в исключения попали бы все IP из логов
+        foreach ($this->containerLogLines('ng') as $l) {
+            if (!preg_match('~(/tlgrm|/dns-query)~', $l)) {
+                continue;
+            }
+            if (preg_match('~(\d+\.\d+\.\d+\.\d+)~', $l, $m)) {
+                if (!in_array("{$m[1]}/32", $xr)) {
+                    $xr[] = "{$m[1]}/32";
                 }
             }
-            fclose($r);
         }
-        if ($r = fopen('/logs/nginx_doh_access', 'r')) {
-            while (feof($r) === false) {
-                $l = fgets($r);
-                if (preg_match('~(\d+\.\d+\.\d+\.\d+)~', $l, $m)) {
-                    if (!in_array("{$m[1]}/32", $xr)) {
-                        $xr[] = "{$m[1]}/32";
-                    }
+        foreach ($this->containerLogLines('xr') as $l) {
+            if (preg_match('~(\d+\.\d+\.\d+\.\d+)(?=.+accepted)~', $l, $m)) {
+                if (!in_array("{$m[1]}/32", $xr)) {
+                    $xr[] = "{$m[1]}/32";
                 }
-            }
-            fclose($r);
-        }
-        if ($r = fopen('/logs/xray', 'r')) {
-            while (feof($r) === false) {
-                $l = fgets($r);
-                if (preg_match('~(\d+\.\d+\.\d+\.\d+)(?=.+accepted)~', $l, $m)) {
-                    if (!in_array("{$m[1]}/32", $xr)) {
-                        $xr[] = "{$m[1]}/32";
-                    }
-                }
-            }
-            fclose($r);
-        }
-
-        $t = [
-            $this->suspicious($this->reg, '/logs/nginx_default_access', $xr, 'possibly a scanner', true),
-            $this->suspicious($this->reg, '/logs/nginx_domain_access', $xr, 'possibly a scanner', true),
-        ];
-
-        $ip = [];
-        foreach ($t as $r) {
-            foreach ($r as $k => $v) {
-                $ip[$k] = $v;
             }
         }
 
-        $r = $this->suspicious('~\d+\.\d+\.\d+\.\d+.+200\s\d+\s0$~', '/logs/upstream_access', $xr, 'possibly a Reality Degenerate');
+        // сканеры: строки логов nginx, не похожие на обычный визит на сайт (GET /, favicon, хеш)
+        $ip = $this->suspicious($this->reg, 'ng', $xr, 'possibly a scanner', true);
+
+        $r = $this->suspicious('~\d+\.\d+\.\d+\.\d+.+200\s\d+\s0$~', 'up', $xr, 'possibly a Reality Degenerate');
         if (!empty($r)) {
             foreach ($r as $k => $v) {
                 if (count($v) > 30) {
@@ -9023,12 +8972,6 @@ DNS-over-HTTPS with IP:
                     'callback_data' => "/searchSuspiciousIp $search",
                 ],
             ];
-            $data[] = [
-                [
-                    'text'          => $this->i18n("clean logs $search"),
-                    'callback_data' => "/cleanLogs $search",
-                ],
-            ];
             if (!empty($fun)) {
                 $data[] = [
                     [
@@ -9048,15 +8991,12 @@ DNS-over-HTTPS with IP:
 
     public function searchIp($ip)
     {
-        foreach ($this->logs as $v) {
-            if ($r = fopen("/logs/$v", 'r')) {
-                while (feof($r) === false) {
-                    $l = fgets($r);
-                    if (preg_match('~' . preg_quote($ip) . '~', $l)) {
-                        $res[$v][] = $l;
-                    }
+        // файлов логов больше нет: ищем IP в логах контейнеров (хвост из docker api)
+        foreach ($this->logServices as $v) {
+            foreach ($this->containerLogLines($v, 5000) as $l) {
+                if (preg_match('~' . preg_quote($ip) . '~', $l)) {
+                    $res[$v][] = $l . "\n";
                 }
-                fclose($r);
             }
         }
         if (!empty($res)) {
@@ -9080,9 +9020,8 @@ DNS-over-HTTPS with IP:
     public function searchSuspiciousIp($ip)
     {
         $t = [
-            $this->suspicious('~\d+\.\d+\.\d+\.\d+.+200\s\d+\s0$~', '/logs/upstream_access', "$ip/32", 'possibly a Reality Degenerate'),
-            $this->suspicious($this->reg, '/logs/nginx_default_access', "$ip/32", 'possibly a scanner', true),
-            $this->suspicious($this->reg, '/logs/nginx_domain_access', "$ip/32", 'possibly a scanner', true),
+            $this->suspicious('~\d+\.\d+\.\d+\.\d+.+200\s\d+\s0$~', 'up', "$ip/32", 'possibly a Reality Degenerate'),
+            $this->suspicious($this->reg, 'ng', "$ip/32", 'possibly a scanner', true),
         ];
         foreach ($t as $r) {
             if (!empty($r)) {
@@ -9298,27 +9237,15 @@ DNS-over-HTTPS with IP:
         $this->denyList($page, $white);
     }
 
-    public function cleanLogs($ip, $nodelete = false)
-    {
-        foreach ($this->logs as $v) {
-            exec("sed -i '/$ip/d' /logs/$v");
-        }
-        if (empty($nodelete)) {
-            $this->delete($this->input['from'], $this->input['message_id']);
-        }
-    }
-
     public function syncDeny()
     {
         $pac = $this->getPacConf();
-        if ($r = fopen('/logs/nginx_tlgrm_access', 'r')) {
-            while (feof($r) === false) {
-                $l = fgets($r);
-                if (preg_match('~(\d+\.\d+\.\d+\.\d+)~', $l, $m)) {
-                    $xr[$m[1]] = true;
-                }
+        // IP, ходившие в /tlgrm...: access-логи nginx теперь в общем stdout контейнера,
+        // поэтому берём только строки с /tlgrm — иначе в allow попали бы все IP из логов
+        if (preg_match_all('~^(\d+\.\d+\.\d+\.\d+)[^\n]*/tlgrm~m', $this->containerLogs('ng'), $m)) {
+            foreach ($m[1] as $v) {
+                $xr[$v] = true;
             }
-            fclose($r);
         }
         $text = '';
         if (!empty($xr)) {
@@ -10771,40 +10698,42 @@ DNS-over-HTTPS with IP:
         return $body;
     }
 
+    // ip_limit: уникальные IP на пользователя по access-логу ядра. Файла /logs/xray больше
+    // нет — новые строки читаем из лога контейнера xr через docker api (since + метки времени
+    // docker), опрашивая его раз в секунду, как раньше файл
     public function analyzeXray()
     {
+        $since = gmdate('Y-m-d\TH:i:s.000000000\Z');
         while (true) {
             if (!empty($this->getPacConf()['ip_limit'])) {
                 $this->pool = [];
-                $log = '/logs/xray';
-                $r   = fopen($log, 'r');
-                fseek($r, 0, SEEK_END);
                 while (true) {
                     $pac = $this->getPacConf();
                     if (empty($pac['ip_limit'])) {
                         break;
                     }
-                    $currentPosition = ftell($r);
-                    clearstatcache();
-                    $fileSize = filesize($log);
-                    // файл обнулили ротацией/очисткой: позиция осталась за концом файла,
-                    // без сброса новые строки больше не читались бы
-                    if ($fileSize !== false && $fileSize < $currentPosition) {
-                        fseek($r, 0);
-                        $currentPosition = 0;
-                    }
-                    if ($fileSize > $currentPosition) {
-                        fseek($r, $currentPosition); // сброс флага feof
-                        while (!feof($r)) {
-                            $line = fgets($r);
-                            if ($line !== false) {
-                                $this->frequencyAnalyze($line, $pac);
-                            }
+                    $last = null;
+                    foreach (explode("\n", $this->containerLogs('xr', 0, $since, true, false)) as $line) {
+                        $line = rtrim($line, "\r");
+                        if ($line === '') {
+                            continue;
                         }
+                        // docker добавляет метку RFC3339Nano в начало строки: снимаем её и
+                        // запоминаем, чтобы в следующий раз спросить только новые строки.
+                        // since у docker включительный, поэтому строка с этой меткой придёт ещё
+                        // раз и обработается повторно — для frequencyAnalyze это безвредно
+                        // (уникальные IP считаются по ключу email+ip)
+                        if (preg_match('~^(\d{4}-\d{2}-\d{2}T\S+) (.*)$~', $line, $m)) {
+                            $last = $m[1];
+                            $line = $m[2];
+                        }
+                        $this->frequencyAnalyze($line, $pac);
+                    }
+                    if ($last !== null) {
+                        $since = $last;
                     }
                     sleep(1);
                 }
-                fclose($r);
             }
             sleep(10);
         }
@@ -14133,14 +14062,17 @@ DNS-over-HTTPS with IP:
             $template = preg_replace('/#~([^\n]+)?/', "#~{$conf['letsencrypt']}", $template);
             preg_match_all('~#-domain.+?#-domain~s', $template, $m);
             foreach ($m[0] as $v) {
-                $template = preg_replace('~#-domain.+?#-domain~s', $this->uncomment($v, 'domain'), $template, 1);
+                // именно preg_replace_callback: внутри блока есть nginx-переменные вида $1
+                // (rewrite ^(/tgweb[^/]*)$ $1/ last; и т.п.), а в строке замены preg_replace
+                // съедает $1 как несуществующую backreference: в domain-вхосте rewrite
+                // превращался в "rewrite ... / break;" — любой путь внутри location уходил на "/"
+                $template = preg_replace_callback('~#-domain.+?#-domain~s', fn() => $this->uncomment($v, 'domain'), $template, 1);
             }
         }
         $h = $this->getHashBot();
         $s = empty($conf['adgbrowser']) ? '' : '#';
         $r = <<<CONF
         location /adguard/ {
-                access_log /logs/nginx_adguard_access;
                 if (\$cookie_c != "$h") {
                     $s rewrite .* /webapp redirect;
                 }
@@ -14151,7 +14083,12 @@ DNS-over-HTTPS with IP:
             location
         CONF;
         $template = preg_replace('~(location /adguard.+?})\s*location~s', $r, $template);
-        $template = preg_replace('~(/webapp|/pac|/adguard|/ws|/v2ray|/tgweb|location /dns-query|location /tg(?=[/\s]))~', '${1}' . $h, $template);
+        // кука доступа к логам (как у adguard): значение — тот же хеш бота. Куку c=<хеш>
+        // выдаёт /webapp<hash>/check/logs после проверки подписи initData телеграма,
+        // поэтому /logs в обычном браузере недоступен (редирект на лончер -> корень сайта)
+        $template = str_replace('__LOGS_COOKIE__', $h, $template);
+        // пути разделов получают хеш бота: /webapp<hash>, /logs<hash> и т.д.
+        $template = preg_replace('~(/webapp|/pac|/adguard|/ws|/v2ray|/tgweb|/logs|location /dns-query|location /tg(?=[/\s]))~', '${1}' . $h, $template);
         // кривой конфиг не должен оставлять nginx лежать: тестируем перед reload и откатываемся.
         // если ng не запущен, docker exec не выполнится (code === null) — откат НЕ делаем,
         // иначе только что сгенерированный конфиг затирался бы старым
@@ -14574,12 +14511,26 @@ DNS-over-HTTPS with IP:
                 'callback_data' => "/ports",
             ],
             [
-                'text'          => $this->i18n('logs'),
-                'callback_data' => "/logs",
-            ],
-            [
                 'text'          => $this->i18n('IP ban'),
                 'callback_data' => "/ipMenu",
+            ],
+        ];
+        // логи одной строкой: «логи: <сколько занято>» открывает web app (своя страница
+        // app/webapp/loki-viewer.html, nginx отдаёт её по /logs<hash>/ и проксирует /logs<hash>/api/ в Loki),
+        // «retention: <дней>d» — экран управления сроком хранения.
+        // URL — через лончер /webapp<hash>/?to=logs: он проверяет подпись initData телеграма,
+        // ставит куку c=<хеш> и только после этого пускает в /logs (из обычного браузера — нет)
+        $logUrl = 'https://' . $this->getDomain() . '/webapp' . $this->getHashBot() . '/?to=logs';
+        $size   = $this->lokiVolumeSize();
+        $days   = $this->lokiRetentionDays();
+        $data[] = [
+            [
+                'text'    => $this->i18n('logs') . ': ' . (is_null($size) ? 'n/a' : $this->sizeFormat($size)),
+                'web_app' => ['url' => $logUrl],
+            ],
+            [
+                'text'          => $this->i18n('logs retention') . ': ' . ($days > 0 ? $days . 'd' : $this->i18n('off')),
+                'callback_data' => "/lokiMenu",
             ],
         ];
 
@@ -14671,6 +14622,206 @@ DNS-over-HTTPS with IP:
             'text' => implode("\n", $text),
             'data' => $data,
         ];
+    }
+
+    // ---- логи в Loki: объём тома и срок хранения ---------------------------------------
+
+    // вызов docker api через unix-сокет (для мест, где не нужен весь dockerExec)
+    protected function dockerHttp(string $url, string $method = 'GET', int $timeout = 60): string
+    {
+        $ch = curl_init();
+        curl_setopt_array($ch, [
+            CURLOPT_URL              => "http://localhost{$url}",
+            CURLOPT_CUSTOMREQUEST    => $method,
+            CURLOPT_RETURNTRANSFER   => true,
+            CURLOPT_UNIX_SOCKET_PATH => '/var/run/docker.sock',
+            CURLOPT_CONNECTTIMEOUT   => 10,
+            CURLOPT_TIMEOUT          => $timeout,
+        ]);
+        $res  = curl_exec($ch);
+        $err  = curl_error($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($res === false) {
+            throw new Exception("docker api error: {$err}");
+        }
+        if ($code >= 400) {
+            throw new Exception("docker api http {$code}: {$url}");
+        }
+        return (string) $res;
+    }
+
+    // сколько занимает том Loki: /containers/{id}/json -> Mounts(/loki) -> /system/df
+    public function lokiVolumeSize(): ?int
+    {
+        if (!empty($this->lokiSize[0]) && $this->lokiSize[0] + 60 > time()) {
+            return $this->lokiSize[1];
+        }
+        $this->lokiSize = [time(), null];
+        if (!file_exists('/var/run/docker.sock')) {
+            return null;
+        }
+        try {
+            $http    = fn($u) => $this->dockerHttp($u);
+            $id      = $this->getContainerId('loki', $http);
+            $inspect = json_decode($this->dockerHttp("/containers/{$id}/json"), true) ?: [];
+            $volume  = null;
+            foreach ($inspect['Mounts'] ?? [] as $m) {
+                if (($m['Destination'] ?? '') === '/loki') {
+                    $volume = $m['Name'] ?? null;
+                    break;
+                }
+            }
+            if (!$volume) {
+                return null;
+            }
+            // /system/df считает размеры томов; для чужого/неподдерживаемого драйвера Size может быть -1
+            $df = json_decode($this->dockerHttp('/system/df'), true) ?: [];
+            foreach ($df['Volumes'] ?? [] as $v) {
+                if (($v['Name'] ?? '') === $volume) {
+                    $size = $v['UsageData']['Size'] ?? null;
+                    if (is_numeric($size) && $size >= 0) {
+                        $this->lokiSize = [time(), (int) $size];
+                    }
+                    return $this->lokiSize[1];
+                }
+            }
+        } catch (Throwable $e) {
+            // нет доступа к docker api / том не найден — на экране покажем «n/a»
+        }
+        return null;
+    }
+
+    // перезапуск контейнера через docker api (Loki перечитывает retention только на старте)
+    public function restartContainer(string $service, int $timeout = 10): bool
+    {
+        if (!file_exists('/var/run/docker.sock')) {
+            return false;
+        }
+        try {
+            $http = fn($u) => $this->dockerHttp($u);
+            $id   = $this->getContainerId($service, $http);
+            $this->dockerHttp("/containers/{$id}/restart?t={$timeout}", 'POST', $timeout + 30);
+            $this->containers = [];
+            return true;
+        } catch (Throwable $e) {
+            $this->dockerExecError($service, 'restart', $e->getMessage());
+            return false;
+        }
+    }
+
+    // срок хранения логов в днях: retention_period из config/loki.yaml (168h -> 7)
+    public function lokiRetentionDays(): int
+    {
+        $yaml = (string) @file_get_contents('/config/loki.yaml');
+        if (preg_match('~^[ \t]*retention_period:[ \t]*(\d+)h~m', $yaml, $m)) {
+            return max(1, (int) round((int) $m[1] / 24));
+        }
+        return 0;
+    }
+
+    // пишем новый retention_period в config/loki.yaml и перезапускаем loki, чтобы он его прочитал
+    public function applyLokiRetention(int $days): bool
+    {
+        $days = max(1, min(3650, $days));
+        $file = '/config/loki.yaml';
+        $yaml = (string) @file_get_contents($file);
+        if ($yaml === '') {
+            $this->dockerExecError('loki', 'retention', '/config/loki.yaml not readable');
+            return false;
+        }
+        $new = preg_replace('~^([ \t]*retention_period:[ \t]*)\S+~m', '${1}' . ($days * 24) . 'h', $yaml, 1, $cnt);
+        if ($cnt !== 1 || file_put_contents($file, $new) === false) {
+            $this->dockerExecError('loki', 'retention', 'retention_period not found in /config/loki.yaml');
+            return false;
+        }
+        return $this->restartContainer('loki');
+    }
+
+    // экран «логи (loki)»: занято место, срок хранения, кнопки-пресеты и своё число дней
+    public function lokiMenu(?string $notice = null)
+    {
+        $days   = $this->lokiRetentionDays();
+        $size   = $this->lokiVolumeSize();
+        $text   = [];
+        $text[] = 'Settings -> ' . $this->i18n('logs') . ': ' . $this->i18n('logs retention');
+        $text[] = '';
+        $text[] = $this->i18n('logs') . ': ' . (is_null($size) ? 'n/a' : $this->sizeFormat($size));
+        $text[] = $this->i18n('logs retention') . ': ' . ($days > 0 ? $days . 'd' : $this->i18n('off'));
+        $text[] = 'loki: ' . $this->i18n($this->serviceRunning('loki') ? 'on' : 'off');
+        $text[] = '';
+        $text[] = $this->i18n('logs retention hint');
+        if (!empty($notice)) {
+            $text[] = '';
+            $text[] = $notice;
+        }
+        $row = [];
+        foreach ([1, 3, 7, 14, 30] as $d) {
+            $row[] = [
+                'text'          => ($d === $days ? '• ' : '') . $d,
+                'callback_data' => "/lokiRetention $d",
+            ];
+        }
+        $data   = [$row];
+        $data[] = [
+            [
+                'text'          => $this->i18n('custom'),
+                'callback_data' => '/lokiRetentionCustom',
+            ],
+        ];
+        $data[] = [
+            [
+                'text'          => $this->i18n('back'),
+                'callback_data' => '/menu config',
+            ],
+        ];
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            implode("\n", $text),
+            $data,
+        );
+    }
+
+    // нажатие пресета срока хранения
+    public function lokiRetentionSet($days)
+    {
+        $days = (int) $days;
+        $ok   = $this->applyLokiRetention($days);
+        sleep(2);   // Loki поднимается пару секунд — успеваем показать актуальный статус
+        $this->lokiMenu($ok ? sprintf($this->i18n('logs retention applied'), $days) : $this->i18n('logs retention failed'));
+    }
+
+    // кнопка «своё число»: спрашиваем дни ответом на сообщение
+    public function lokiRetentionAsk()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} " . $this->i18n('logs retention prompt'),
+            $this->input['message_id'],
+            reply: $this->i18n('logs retention prompt'),
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message'  => $this->input['message_id'],
+            'start_callback' => $this->input['callback_id'],
+            'callback'       => 'setLokiRetention',
+            'args'           => [],
+        ];
+    }
+
+    // ответ пользователя на «своё число» дней
+    public function setLokiRetention($text)
+    {
+        $text = trim((string) $text);
+        if (!preg_match('~^\d+$~', $text) || (int) $text < 1 || (int) $text > 3650) {
+            $this->send($this->input['chat'], $this->i18n('wrong format'), $this->input['message_id']);
+            sleep(2);
+            $this->lokiMenu($this->i18n('logs retention prompt'));
+            return;
+        }
+        $days = (int) $text;
+        $ok   = $this->applyLokiRetention($days);
+        sleep(2);
+        $this->lokiMenu($ok ? sprintf($this->i18n('logs retention applied'), $days) : $this->i18n('logs retention failed'));
     }
 
     public function ports($notice = null)
@@ -15145,297 +15296,97 @@ DNS-over-HTTPS with IP:
         $this->menu('update');
     }
 
-    public function logs()
+    // логи контейнера через Docker API — то же, что показывает `docker logs` (stdout+stderr).
+    // Файлов в /logs больше нет, но docker хранит хвост логов каждого контейнера
+    // (json-file, max-size из docker-compose) — из него и читаем: анализ IP, ip_limit, IP-бан.
+    // $tail — сколько последних строк взять (0 — всё, что есть), $since — RFC3339/unix (только
+    // новые строки), $timestamps — добавить метку времени docker в начало каждой строки.
+    public function containerLogs(string $service, int $tail = 0, $since = null, bool $timestamps = false, bool $cache = true): string
     {
-        $p = $this->getPacConf();
-        foreach (scandir('/logs/') as $k => $v) {
-            if (!preg_match('~^\.~', $v)) {
-                $size   = $this->sizeFormat((int) filesize("/logs/$v"));
-                $data[] = [
-                    [
-                        'text'          => "$size $v",
-                        'callback_data' => "/getLog $k",
-                    ],
-                    [
-                        'text'          => $this->i18n('clean'),
-                        'callback_data' => "/clearLog $k",
-                    ],
-                ];
+        $key = "{$service}|{$tail}|" . ($since ?? '') . '|' . (int) $timestamps;
+        if ($cache && $since === null && !empty($this->logCache[$key]) && $this->logCache[$key][1] > time()) {
+            return $this->logCache[$key][0];
+        }
+        $sock = '/var/run/docker.sock';
+        if (!file_exists($sock)) {
+            return '';
+        }
+        $http = function ($url, $method = 'GET', $payload = null, $timeout = 120) use ($sock) {
+            $ch   = curl_init();
+            $opts = [
+                CURLOPT_URL              => "http://localhost{$url}",
+                CURLOPT_CUSTOMREQUEST    => $method,
+                CURLOPT_RETURNTRANSFER   => true,
+                CURLOPT_UNIX_SOCKET_PATH => $sock,
+                CURLOPT_CONNECTTIMEOUT   => 10,
+                CURLOPT_TIMEOUT          => $timeout,
+            ];
+            if (!is_null($payload)) {
+                $opts[CURLOPT_POSTFIELDS] = is_string($payload) ? $payload : json_encode($payload);
+                $opts[CURLOPT_HTTPHEADER] = ['Content-Type: application/json'];
             }
-        }
-        $data[] = [
-            [
-                'text'          => $this->i18n('clean all'),
-                'callback_data' => "/cleanLog",
-            ],
-        ];
-        $autocleanlogs = array_filter(explode('/', $p['autocleanlogs'] ?? ''));
-        if (!empty($autocleanlogs)) {
-            if (!empty(strtotime($autocleanlogs[0])) && !empty(strtotime($autocleanlogs[1]))) {
-                $autocleanlogs = "{$autocleanlogs[0]} start / {$autocleanlogs[1]} period";
-            } else {
-                $autocleanlogs = $this->i18n('off') . " {$p['autocleanlogs']} - wrong format";
+            curl_setopt_array($ch, $opts);
+            $res  = curl_exec($ch);
+            $err  = curl_error($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            if ($res === false) {
+                throw new Exception("docker api error: {$err}");
             }
-        }
-        $data[] = [
-            [
-                'text'          => $this->i18n('autoclean'). ': ' . ($autocleanlogs ?: $this->i18n('off')),
-                'callback_data' => "/autoCleanLogs",
-            ],
-        ];
-        // ротация по возрасту: сколько дней хранить записи в логах
-        $keep = (int) ($p['log_keep_days'] ?? 0);
-        $data[] = [
-            [
-                'text'          => $this->i18n('log rotation') . ': ' . ($keep > 0 ? $keep . ' ' . $this->i18n('days') : $this->i18n('off')),
-                'callback_data' => "/logRotate",
-            ],
-        ];
-        $data[] = [
-            [
-                'text'          => $this->i18n('back'),
-                'callback_data' => "/menu config",
-            ],
-        ];
-        $this->update(
-            $this->input['chat'],
-            $this->input['message_id'],
-            implode("\n", ['...']),
-            $data ?: false,
-        );
-    }
-
-    public function getLog($i)
-    {
-        foreach (scandir('/logs/') as $k => $v) {
-            if (!preg_match('~^\.~', $v)) {
-                $logs[$k] = $v;
+            if ($code >= 400) {
+                throw new Exception("docker api http {$code}: {$url}");
             }
-        }
-        $this->sendFile(
-            $this->input['chat'],
-            curl_file_create("/logs/{$logs[$i]}"),
-        );
-    }
-
-    public function clearLog($i)
-    {
-        foreach (scandir('/logs/') as $k => $v) {
-            if ($i == $k) {
-                file_put_contents("/logs/$v", '');
-                break;
+            return (string) $res;
+        };
+        try {
+            $id = $this->getContainerId($service, $http);
+            $q  = 'stdout=1&stderr=1';
+            if ($tail > 0) {
+                $q .= "&tail={$tail}";
             }
-        }
-        $this->logs();
-    }
-
-    public function cleanLog()
-    {
-        foreach (scandir('/logs/') as $k => $v) {
-            file_put_contents("/logs/$v", '');
-        }
-        $this->logs();
-    }
-
-    // ретенция логов по возрасту: в pac.json log_keep_days — сколько дней хранить записи.
-    // Файлы дописываются в конец и хронологичны, поэтому «удалить строки старше даты» =
-    // срезать старый префикс файла до первой записи не старше cutoff (trimLogPrefix).
-    // Так же безопасно для многострочных логов (requests: дата только в первой строке блока).
-    // Файлы, в которых дат не нашли (dnstt, баннеры xray), не трогаем.
-    // 0 / отсутствие ключа — ротация выключена. Возвращает число затронутых файлов.
-    public function rotateLogs(): int
-    {
-        $days = (int) ($this->getPacConf()['log_keep_days'] ?? 0);
-        if ($days <= 0) {
-            return 0;
-        }
-        $cutoff  = time() - $days * 86400;
-        $touched = 0;
-        clearstatcache();
-        foreach (scandir('/logs') ?: [] as $v) {
-            $path = "/logs/$v";
-            if ($v === '' || $v[0] === '.' || !is_file($path)) {
-                continue;
+            if ($since !== null) {
+                $q .= '&since=' . rawurlencode((string) $since);
             }
-            $cut = $this->logCutOffset($path, $cutoff);
-            // -1 — в файле нет разбираемых дат, 0 — старых записей нет
-            if ($cut > 0 && $this->trimLogPrefix($path, $cut)) {
-                $touched++;
+            if ($timestamps) {
+                $q .= '&timestamps=1';
             }
+            $raw = $http("/containers/{$id}/logs?{$q}");
+        } catch (Throwable $e) {
+            // контейнер может быть не запущен (например, hysteria выключена) — это не ошибка
+            return '';
         }
-        return $touched;
-    }
-
-    // байтовое смещение первой записи не старше $cutoff.
-    // -1 — дат в файле нет (не наш формат, файл не трогаем);
-    // 0 — старых записей нет;
-    // >0 — сколько байт срезать с начала.
-    protected function logCutOffset(string $path, int $cutoff): int
-    {
-        $fh = @fopen($path, 'rb');
-        if (!$fh) {
-            return -1;
-        }
+        // поток docker: кадр = 8 байт заголовка (тип, 3 байта паддинга, длина BE) + данные
+        $out    = '';
         $offset = 0;
-        $cut    = -1;
-        $dated  = 0;
-        // конец последней полной строки: если старые все записи, режем до него, чтобы не
-        // оторвать недописанную строку, которую писатель как раз добавляет
-        $eof = 0;
-        while (($line = fgets($fh, 1048576)) !== false) {
-            $len = strlen($line);
-            if ($len > 0 && substr($line, -1) === "\n") {
-                $eof = $offset + $len;
-            }
-            $ts = $this->logLineTimestamp($line);
-            if ($ts !== null) {
-                $dated++;
-                if ($ts >= $cutoff) {
-                    $cut = $offset;
-                    break;
-                }
-            }
-            $offset += $len;
-        }
-        fclose($fh);
-        if ($cut >= 0) {
-            return $cut;
-        }
-        return $dated > 0 ? $eof : -1;
-    }
-
-    // время из начала строки лога; null — даты нет (JSON-тела, баннеры и т.п.).
-    // Форматы в проекте разные:
-    //   php_error:    [10-Dec-2026 14:16:27 Europe/Samara]
-    //   nginx/unit:   [10/Dec/2026:10:17:04 +0000] (в upstream_access дата в середине строки)
-    //   xray/adguard: 2026/12/10 10:16:32.081620
-    //   telemt:       2026-12-10T10:15:47.548035Z
-    //   requests:     2026-12-10 14:16:27
-    protected function logLineTimestamp(string $line): ?int
-    {
-        // telemt пишет цветные логи: \x1b[2m2026-12-10T...
-        if ($line !== '' && $line[0] === "\x1b") {
-            $line = (string) preg_replace('~^(?:\x1b\[[0-9;]*[A-Za-z])+~', '', $line);
-        }
-        if (preg_match('~^\[(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2})(?: [A-Za-z]+/[A-Za-z_+-]+)?\]~', $line, $m)) {
-            // таймзону из скобок не разбираем: php пишет её в TZ контейнера, а он же —
-            // default timezone процесса (TZ из .env), поэтому время трактуем как локальное
-            $dt = date_create_from_format('d-M-Y H:i:s', $m[1]);
-            return $dt ? $dt->getTimestamp() : null;
-        }
-        if (preg_match('~\[(\d{2}/[A-Za-z]{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]~', $line, $m)) {
-            $dt = date_create_from_format('d/M/Y:H:i:s O', $m[1]);
-            return $dt ? $dt->getTimestamp() : null;
-        }
-        if (preg_match('~^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})~', $line, $m)) {
-            $ts = strtotime($m[1]);
-            return $ts === false ? null : $ts;
-        }
-        // ISO/RFC3339; в requests_error дата в квадратных скобках в начале строки
-        if (preg_match('~^\[?(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)~', $line, $m)) {
-            $ts = strtotime($m[1]);
-            return $ts === false ? null : $ts;
-        }
-        return null;
-    }
-
-    // срезает с начала файла ровно $remove байт, оставляя хвост (свежие строки).
-    // Перезапись идёт кусками в том же файле, без временных копий на диске: читаем с
-    // позиции $remove и пишем в начало, поэтому непрочитанное не затирается. Строки,
-    // которые nginx/xray успеют дописать во время перезаписи, могут потеряться — как и
-    // при обычной очистке лога. Перезапись без O_APPEND, в отличие от писателей.
-    protected function trimLogPrefix(string $path, int $remove): bool
-    {
-        $size = (int) @filesize($path);
-        if ($remove <= 0) {
-            return true;
-        }
-        if ($remove >= $size) {
-            return @file_put_contents($path, '') !== false;
-        }
-        $fh = @fopen($path, 'r+b');
-        if (!$fh) {
-            return false;
-        }
-        $read  = $remove;
-        $write = 0;
-        $ok    = true;
-        while ($read < $size) {
-            if (fseek($fh, $read) !== 0) {
-                $ok = false;
+        $len    = strlen($raw);
+        while ($offset + 8 <= $len) {
+            $type = ord($raw[$offset]);
+            $size = unpack('N', substr($raw, $offset + 4, 4))[1];
+            if ($offset + 8 + $size > $len) {
                 break;
             }
-            $buf = fread($fh, 1048576);
-            if ($buf === false) {
-                $ok = false;
-                break;
+            if ($type === 1 || $type === 2) {
+                $out .= substr($raw, $offset + 8, $size);
             }
-            if ($buf === '') {
-                break;
-            }
-            if (fseek($fh, $write) !== 0 || fwrite($fh, $buf) !== strlen($buf)) {
-                $ok = false;
-                break;
-            }
-            $read  += strlen($buf);
-            $write += strlen($buf);
+            $offset += 8 + $size;
         }
-        fflush($fh);
-        // обрезаем хвост, который остался после сдвига. При ошибке файл не трогаем —
-        // следующая ротация попробует ещё раз, чем терять оставшиеся строки
-        if ($ok) {
-            ftruncate($fh, $write);
+        if ($cache && $since === null) {
+            $this->logCache[$key] = [$out, time() + 5];
         }
-        fclose($fh);
-        return $ok;
+        return $out;
     }
 
-    // диалог настройки ротации: спрашиваем срок хранения в днях (0 — выключить)
-    public function logRotate()
+    // строки логов контейнера (без пустых) — для построчного разбора
+    public function containerLogLines(string $service, int $tail = 20000): array
     {
-        $r = $this->send(
-            $this->input['chat'],
-            "@{$this->input['username']} " . $this->i18n('log rotation prompt'),
-            $this->input['message_id'],
-            reply: $this->i18n('log rotation prompt'),
-        );
-        $_SESSION['reply'][$r['result']['message_id']] = [
-            'start_message'  => $this->input['message_id'],
-            'start_callback' => $this->input['callback_id'],
-            'callback'       => 'setLogRotate',
-            'args'           => [],
-        ];
-    }
-
-    public function setLogRotate($text)
-    {
-        $text = trim((string) $text);
-        if (!preg_match('~^\d+$~', $text)) {
-            $this->send($this->input['chat'], $this->i18n('wrong format'), $this->input['message_id']);
-            sleep(2);
-            $this->logs();
-            return;
-        }
-        // 0 — выключить ротацию, иначе сколько дней хранить (больше 10 лет не нужно)
-        $days = min((int) $text, 3650);
-        // log_rotate — ключ старой версии (лимит в МБ), больше не используется
-        $this->patchPacConf(['log_keep_days' => $days > 0 ? $days : null, 'log_rotate' => null]);
-        // применяем сразу: старые записи могли уже выйти за новый срок
-        $this->rotateLogs();
-        $this->logs();
-    }
-
-    public function delLog($i)
-    {
-        foreach (scandir('/logs/') as $k => $v) {
-            if ($i == $k) {
-                unlink("/logs/$v");
-                break;
+        $lines = [];
+        foreach (explode("\n", $this->containerLogs($service, $tail)) as $line) {
+            $line = rtrim($line, "\r");
+            if ($line !== '') {
+                $lines[] = $line;
             }
         }
-        $this->logs();
+        return $lines;
     }
-
     public function selfUpdate()
     {
         $ip                         = getenv('IP');
@@ -15480,22 +15431,6 @@ DNS-over-HTTPS with IP:
             'start_message'  => $this->input['message_id'],
             'start_callback' => $this->input['callback_id'],
             'callback'       => 'setBackup',
-            'args'           => [],
-        ];
-    }
-
-    public function autoCleanLogs()
-    {
-        $r = $this->send(
-            $this->input['chat'],
-            "@{$this->input['username']} enter like: start / period",
-            $this->input['message_id'],
-            reply: 'enter like: now / 12 hours',
-        );
-        $_SESSION['reply'][$r['result']['message_id']] = [
-            'start_message'  => $this->input['message_id'],
-            'start_callback' => $this->input['callback_id'],
-            'callback'       => 'setAutoCleanLogs',
             'args'           => [],
         ];
     }
@@ -15723,24 +15658,6 @@ DNS-over-HTTPS with IP:
         }
         $this->setPacConf($c);
         $this->menu('config');
-    }
-
-    public function setAutoCleanLogs($text)
-    {
-        $text = trim($text);
-        $c    = $this->getPacConf();
-        if (empty($text)) {
-            $c['autocleanlogs'] = '';
-        } else {
-            [$start, $period] = explode('/', $text);
-            if (!empty(strtotime($start)) && !empty(strtotime($period))) {
-                $c['autocleanlogs'] = implode(' / ', [date('Y-m-d H:i', strtotime($start)), trim($period)]);
-            } else {
-                $this->send($this->input['from'], $this->input['message'] . ' - wrong format');
-            }
-        }
-        $this->setPacConf($c);
-        $this->logs();
     }
 
     public function debug()
@@ -16282,7 +16199,7 @@ DNS-over-HTTPS with IP:
 
     // выполнение команды в контейнере через Docker API: ['out' => stdout, 'err' => stderr, 'code' => exit code, 'ok' => code === 0]
     // если нужен только текст вывода — используйте dockerExecOut()
-    public function dockerExec($cmd, $service = 'wg', $wait = true, $log = '/dev/null')
+    public function dockerExec($cmd, $service = 'wg', $wait = true)
     {
         $data = [
             'out'  => '',
@@ -16331,8 +16248,9 @@ DNS-over-HTTPS with IP:
             $runCmd      = $cmd;
 
             if (!$wait) {
-                // detached exec: процесс живёт без нас, вывод дублируем в лог и в логи контейнера
-                $runCmd .= ' 2>&1 | tee -a ' . escapeshellarg($log) . ' >/proc/1/fd/1';
+                // detached exec: процесс живёт без нас, вывод уходит в stdout контейнера
+                // (fd 1 процесса pid 1) — оттуда его забирает Vector в Loki
+                $runCmd .= ' >>/proc/1/fd/1 2>&1';
             }
 
             $exec = json_decode($http("/containers/{$containerId}/exec", 'POST', [
@@ -16383,12 +16301,12 @@ DNS-over-HTTPS with IP:
     }
 
     // то же самое, но возвращает только stdout — для мест, где нужен текст команды
-    public function dockerExecOut($cmd, $service = 'wg', $wait = true, $log = '/dev/null')
+    public function dockerExecOut($cmd, $service = 'wg', $wait = true)
     {
-        return $this->dockerExec($cmd, $service, $wait, $log)['out'];
+        return $this->dockerExec($cmd, $service, $wait)['out'];
     }
 
-    // тихая проверка состояния сервиса: в отличие от dockerExec не пишет в /logs/exec_error,
+    // тихая проверка состояния сервиса: в отличие от dockerExec не пишет в лог ошибок,
     // когда контейнер остановлен (нужна для статусов в меню)
     public function serviceRunning($service, $force = false)
     {
@@ -16474,8 +16392,8 @@ DNS-over-HTTPS with IP:
     public function dockerExecError($service, $cmd, $message)
     {
         $message = '[' . date('Y-m-d H:i:s') . "] {$service}: {$message}\ncmd: {$cmd}";
+        // ошибки docker exec идут в stderr процесса (docker -> Vector -> Loki)
         error_log($message);
-        @file_put_contents('/logs/exec_error', $message . "\n\n", FILE_APPEND);
         if (!empty($GLOBALS['debug']) && !empty($this->input['chat'])) {
             $this->send($this->input['chat'], $message, $this->input['message_id']);
         }
@@ -16542,12 +16460,12 @@ DNS-over-HTTPS with IP:
 
     public function requestError($method, $data, $message, $response = null)
     {
-        $log = '[' . date('Y-m-d H:i:s') . "] {$method}: {$message}\n" . var_export([
+        // ошибки api телеграма идут в stderr процесса (docker -> Vector -> Loki),
+        // файла /logs/requests_error больше нет
+        error_log('telegram request error: ' . $method . ': ' . $message . ' ' . json_encode([
             'request'  => $data,
             'response' => $response,
-        ], true) . "\n";
-        @file_put_contents('/logs/requests_error', $log, FILE_APPEND | LOCK_EX);
-        error_log("telegram request error: {$method}: {$message}");
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
     public function polling()

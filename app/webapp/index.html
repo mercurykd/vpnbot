@@ -10,9 +10,14 @@
 <body>
     <script>
         var tg = window.Telegram.WebApp;
+        // ?to=logs — после проверки initData уходим на страницу логов (по умолчанию — панель adguard).
+        // Кука c=<хеш бота> ставится только здесь, поэтому в обычном браузере (без initData)
+        // проверка не проходит и страница уходит на корень сайта.
+        var to = (new URLSearchParams(location.search)).get('to') || '';
+        var check = 'check' + (to ? '/' + encodeURIComponent(to) : '') + '?' + tg.initData;
         jQuery(function($) {
             $.ajax({
-                'url': 'check?' + tg.initData,
+                'url': check,
             }).done(function (r) {
                 location.replace(r);
             }).fail(function (r) {

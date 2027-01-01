@@ -36,10 +36,10 @@ switch (true) {
         echo json_encode($bot->saveTemplate($_POST['name'], $_POST['type'], $_POST['json']));
         break;
 
-    // adguard cookie
+    // cookie вебаппа (c=<хеш бота>): лончер зовёт check/logs для логов и check для adguard
     case preg_match('~^' . preg_quote("/webapp$hash/check") . '~', $_SERVER['REQUEST_URI']) && $webapp:
         setcookie('c', $hash, 0, '/');
-        echo "/adguard$hash/";
+        echo preg_match('~/check/logs(?:\?|$)~', $_SERVER['REQUEST_URI']) ? "/logs$hash/" : "/adguard$hash/";
         break;
 
     case preg_match('~^' . preg_quote("/pac$hash/sub") . '~', $_SERVER['REQUEST_URI']) && file_exists(__DIR__ . '/subscription.php'):

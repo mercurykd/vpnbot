@@ -9,6 +9,7 @@ telegram bot to manage servers (inside the bot)
 - MTProto
 - PAC
 - automatic ssl
+- logs: все контейнеры пишут в stdout/stderr -> Vector -> Loki -> раздел logs в телеграме (своя web-страница: выбор сервиса, автоподгрузка при скролле)
 
 ---
 environment: ubuntu 22.04/24.04, debian 11/12

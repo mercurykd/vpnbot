@@ -1,2 +1,6 @@
 *.sh text eol=lf
 *.py text eol=lf
+# конфиги Loki/Vector монтируются в контейнеры как есть; в vector.toml внутри VRL-строк
+# перевод строки не должен превращаться в CRLF (в VRL это может стать лишним символом)
+config/vector.toml text eol=lf
+config/loki.yaml text eol=lf

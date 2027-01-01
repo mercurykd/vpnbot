@@ -2,8 +2,11 @@ x-logging:
       &default-logging
       driver: "json-file"
       options:
-          max-size: "200k"
-          max-file: "10"
+          # логи контейнеров больше не пишутся в ./logs: всё уходит в stdout/stderr,
+          # docker хранит хвост (для `docker compose logs` и анализа из бота), а Vector
+          # забирает их через docker api и отправляет в Loki
+          max-size: "10m"
+          max-file: "3"
 x-ulimits:
       &default-ulimits
       nofile:
@@ -22,6 +25,7 @@ networks:
 volumes:
     adguard:
     warp:
+    loki:
 
 services:
     up:
@@ -36,7 +40,6 @@ services:
             - ./config/upstream.conf:/etc/nginx/nginx.conf
             - ./config/deny:/etc/nginx/deny
             - ./scripts/start_upstream.sh:/start_upstream.sh
-            - ./logs/:/logs/
         ports:
             - 443:443/tcp
             - 443:443/udp
@@ -78,7 +81,6 @@ services:
             - ./config/nginx_default.conf:/nginx_default.conf
             - ./scripts/start_ng.sh:/start_ng.sh
             - ./certs/:/certs/
-            - ./logs/:/logs/
             - ./app/webapp:/app
         ports:
             - 80:80
@@ -128,7 +130,6 @@ services:
             - ./config/:/config/
             - ./certs/:/certs/
             - ./app:/app
-            - ./logs/:/logs/
             - ./scripts/start_php.sh:/start_php.sh
             - ./scripts/check_file.sh:/check_file.sh
             - ./version:/version
@@ -150,6 +151,11 @@ services:
               required: false
         hostname: php
         container_name: php-${VER}
+        # каскад запуска: loki -> vector -> php -> все остальные (у них depends_on php:
+        # service_healthy), поэтому логи контейнеров собираются с самого старта
+        depends_on:
+            vector:
+                condition: service_started
         # restart: unless-stopped
         stop_grace_period: 1s
         command: ["/bin/sh", "/start_php.sh"]
@@ -178,7 +184,6 @@ services:
             - ./config/:/config/
             - ./certs/:/certs/
             - ./app:/app
-            - ./logs/:/logs/
             - ./version:/version
             - ./update:/update
             - ./.git:/.git
@@ -307,7 +312,6 @@ services:
               source: adguard
             - ./config/:/config/
             - ./certs/:/certs/
-            - ./logs/:/logs/
             - ./scripts/start_ad.sh:/start_ad.sh
         hostname: adguard
         container_name: adguard-${VER}
@@ -336,7 +340,6 @@ services:
             - ./config/.profile:/root/.bashrc:ro
             - ./scripts/start_tg.sh:/start_tg.sh
             - ./config/telemt:/config/telemt
-            - ./logs/:/logs/
         hostname: telegram
         container_name: mtproto-${VER}
         depends_on:
@@ -366,7 +369,6 @@ services:
             - ./config/.profile:/root/.ashrc:ro
             - ./config/xray.json:/xray.json
             - ./scripts/start_xray.sh:/start_xray.sh
-            - ./logs:/logs
         hostname: xray
         container_name: xray-${VER}
         depends_on:
@@ -495,7 +497,6 @@ services:
         volumes:
             - ./config/.profile:/root/.ashrc:ro
             - ./config:/config
-            - ./logs/:/logs/
             - ./scripts/start_turn.sh:/start_turn.sh
         hostname: turn
         container_name: turn-${VER}
@@ -522,7 +523,6 @@ services:
             dockerfile: dockerfile/call.dockerfile
         volumes:
             - ./config:/config
-            - ./logs/:/logs/
             - ./scripts/start_call.sh:/start_call.sh
         hostname: call
         container_name: call-${VER}
@@ -605,7 +605,6 @@ services:
                 image: ${IMAGE}
         volumes:
             - ./config/.profile:/root/.ashrc:ro
-            - ./logs:/logs
             - ./config/sshd_config:/etc/ssh/sshd_config
             - ./config/dnstt:/dnstt
             - ./scripts/start_dnstt.sh:/start_dnstt.sh
@@ -635,7 +634,6 @@ services:
         volumes:
             - ./config/.profile:/root/.ashrc:ro
             - ./certs:/certs
-            - ./logs:/logs
             - ./config:/config
             - ./scripts/start_hysteria.sh:/start_hysteria.sh
         hostname: hysteria
@@ -653,5 +651,46 @@ services:
         networks:
             default:
                 ipv4_address: 10.10.0.17
+        logging: *default-logging
+        ulimits: *default-ulimits
+    loki:
+        image: grafana/loki:3.6.24
+        container_name: loki-${VER}
+        # все процессы пишут в stdout/stderr, Vector забирает логи контейнеров через
+        # docker api и кладёт сюда; конфиг — config/loki.yaml (ретенция 7 дней).
+        # образ distroless (shell нет) и стартует от uid 10001, а именованный том compose
+        # создаёт с root-овыми каталогами — от uid 10001 Loki падает на /loki/tsdb-index:
+        # permission denied. Поэтому запускаем от root (порт наружу не публикуется,
+        # сеть только внутренняя docker)
+        user: "0:0"
+        volumes:
+            - ./config/loki.yaml:/etc/loki/loki.yaml:ro
+            - loki:/loki
+        command: ["-config.file=/etc/loki/loki.yaml"]
+        hostname: loki
+        # restart: unless-stopped
+        stop_grace_period: 1s
+        networks:
+            default:
+                ipv4_address: 10.10.0.20
+        logging: *default-logging
+        ulimits: *default-ulimits
+    vector:
+        image: timberio/vector:0.64.0-alpine
+        container_name: vector-${VER}
+        volumes:
+            - ./config/vector.toml:/etc/vector/vector.toml:ro
+            - /var/run/docker.sock:/var/run/docker.sock:ro
+        command: ["--config", "/etc/vector/vector.toml"]
+        hostname: vector
+        # restart: unless-stopped
+        # первый шаг каскада: loki -> vector -> php -> остальные сервисы
+        depends_on:
+            loki:
+                condition: service_started
+        stop_grace_period: 1s
+        networks:
+            default:
+                ipv4_address: 10.10.0.21
         logging: *default-logging
         ulimits: *default-ulimits

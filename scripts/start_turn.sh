@@ -12,7 +12,8 @@
                 flag="-vless"
             fi
             if [ -n "$port" ] && [ -n "$target" ]; then
-                turn-server -listen "0.0.0.0:${port}" -connect "${target}" ${flag} >>/logs/turn 2>&1
+                # лог turn-server идёт в stdout контейнера: docker -> Vector -> Loki
+                turn-server -listen "0.0.0.0:${port}" -connect "${target}" ${flag}
             fi
             sleep 5
         else

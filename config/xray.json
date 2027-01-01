@@ -35,8 +35,7 @@
         }
     ],
     "log": {
-        "loglevel": "info",
-        "access": "/logs/xray"
+        "loglevel": "info"
     },
     "outbounds": [
         {
