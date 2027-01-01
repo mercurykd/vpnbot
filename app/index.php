@@ -106,10 +106,11 @@ switch (true) {
                                                   background: #fff; font-size: 14px; }
                                 #modebar button.active { background: #2a6df4; color: #fff; border-color: #2a6df4; }
                                 #jsoneditor { flex: 1 1 auto; min-height: 0; }
-                                /* На тач-экране ручка drag видна всегда и крупнее:
-                                   JSONEditor сам её прячет до hover/selected, а hover на
-                                   телефоне нет. touch-action:none — чтобы жест по ручке
-                                   не скроллил страницу, а шёл в перетаскивание. */
+                                /* На тач-экране hover нет: ручка drag крупнее (32px) и жест по ней
+                                   не скроллит страницу (touch-action:none). В jsoneditor.min.css
+                                   ручка видна всегда, кроме выделенной строки
+                                   (tr.jsoneditor-selected button.jsoneditor-dragarea{visibility:hidden}),
+                                   поэтому visibility:visible !important возвращает её и там. */
                                 @media (pointer: coarse), (hover: none) {
                                     div.jsoneditor-tree button.jsoneditor-dragarea {
                                         visibility: visible !important;
@@ -132,16 +133,32 @@ switch (true) {
                                     let editor;
                                     const saveText = '{$bot->i18n('save')}';
                                     const invalidText = '{$bot->i18n('invalid json')}';
+                                    // В code-режиме onChange срабатывает на каждый символ, а
+                                    // разбор всего текста (до 100 КБ) и setText кнопки — это
+                                    // вызов моста Telegram. Поэтому: обновляем кнопку с
+                                    // задержкой и только когда состояние реально сменилось.
+                                    let saveTimer = null;
+                                    let saveState = '';
                                     function updateSaveButton() {
                                         if (!editor) return;
-                                        try {
-                                            JSON.parse(editor.getText());
-                                            tg.MainButton.setText(saveText);
-                                        } catch (err) {
-                                            tg.MainButton.setText(invalidText);
+                                        let ok = true;
+                                        try { JSON.parse(editor.getText()); } catch (err) { ok = false; }
+                                        if (ok === saveState) return;
+                                        saveState = ok;
+                                        tg.MainButton.setText(ok ? saveText : invalidText);
+                                        // с битым JSON сохранять нечего — кнопка выключена,
+                                        // запрос на сервер не уйдёт
+                                        if (ok) {
+                                            tg.MainButton.enable();
+                                        } else {
+                                            tg.MainButton.disable();
                                         }
                                     }
-                                    const options = { mode: mode, onChange: updateSaveButton }
+                                    function scheduleSaveButton() {
+                                        clearTimeout(saveTimer);
+                                        saveTimer = setTimeout(updateSaveButton, 200);
+                                    }
+                                    const options = { mode: mode, onChange: scheduleSaveButton }
                                     editor = new JSONEditor(container, options)
                                     editor.set({$t});
 
@@ -150,9 +167,8 @@ switch (true) {
                                     // touch-событий у него нет. Переводим касание
                                     // ручки .jsoneditor-dragarea в синтетические
                                     // mouse-события — библиотека сама двигает узел.
-                                    // Точка с запятой выше обязательна: без неё JS
-                                    // читает следующую скобку как вызов результата
-                                    // editor.set() и падает до привязки кнопок.
+                                    // Всё это держим в IIFE, чтобы drag/touchOf/mouseEvt
+                                    // не попадали в общую область видимости обработчика.
                                     ;(function () {
                                         let drag = null;
                                         function touchOf(list, id) {
@@ -226,10 +242,11 @@ switch (true) {
                                             $('#mode-code').toggleClass('active', m === 'code');
                                             return;
                                         }
-                                        // При переключении code → tree JSONEditor парсит
-                                        // текст и бросает исключение на битом JSON.
-                                        // Проверяем заранее: редактор тогда не
-                                        // остаётся наполовину пересозданным.
+                                        // При переключении code -> tree JSONEditor сам
+                                        // парсит текст: в code-режиме его get() делает
+                                        // JSON.parse и бросает исключение на битом JSON.
+                                        // Проверяем заранее, чтобы не уронить обработчик
+                                        // и показать «некорректный JSON».
                                         if (m === 'tree') {
                                             try { JSON.parse(editor.getText()); }
                                             catch (err) {
@@ -258,6 +275,10 @@ switch (true) {
                                             },
                                             dataType: 'json'
                                         }).done(function (r) {
+                                            // ответ сервера перезаписывает подпись кнопки —
+                                            // сбрасываем кэш, чтобы правка текста вернула
+                                            // «сохранить»/«некорректный JSON»
+                                            saveState = '';
                                             if (r.status == true) {
                                                 tg.MainButton.setText('{$bot->i18n('success')}')
                                                 setTimeout(() => {
@@ -267,6 +288,7 @@ switch (true) {
                                                 tg.MainButton.setText(r.message);
                                             }
                                         }).fail(function (r) {
+                                            saveState = '';
                                             tg.MainButton.setText('{$bot->i18n('error')}')
                                         });
                                     });
