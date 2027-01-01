@@ -1228,8 +1228,9 @@ class Bot
 
     protected function tgBytes($bytes)
     {
-        $unit = ['B', 'KB', 'MB', 'GB', 'TB'];
-        $i    = 0;
+        $unit  = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+        $i     = 0;
+        $bytes = max(0, (float) $bytes);
         while ($bytes >= 1024 && $i < count($unit) - 1) {
             $bytes /= 1024;
             $i++;
@@ -7906,7 +7907,8 @@ DNS-over-HTTPS with IP:
 
     public function sizeHuman(float $bytes, int $precision = 1): string
     {
-        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+        $bytes = max(0, $bytes);
         $i     = 0;
         while ($bytes >= 1024 && $i < count($units) - 1) {
             $bytes /= 1024;
@@ -10159,21 +10161,23 @@ DNS-over-HTTPS with IP:
 
     public function getBytes($bytes)
     {
-        $t = [
+        $t     = [
             'B',
             'KB',
             'MB',
             'GB',
             'TB',
+            'PB',
         ];
-        foreach ($t as $k => $v) {
-            if ($k == 0) {
-                continue;
-            }
-            if ($bytes / (1024 ** $k) < 1) {
-                return round($bytes / (1024 ** ($k - 1)), 2) . " {$t[$k - 1]}";
-            }
+        $bytes = max(0, (float) $bytes);
+        $i     = 0;
+        while ($bytes >= 1024 && $i < count($t) - 1) {
+            $bytes /= 1024;
+            $i++;
         }
+        // без шкалы выше PB счётчик просто упирается в последнюю единицу,
+        // а не возвращает пустую строку (раньше всё >= 1 ТБ показывалось как «↓»)
+        return round($bytes, $i > 0 ? 2 : 0) . " {$t[$i]}";
     }
 
     public function xray($page = 0)
