@@ -86,17 +86,167 @@ switch (true) {
                             <script src="https://telegram.org/js/telegram-web-app.js"></script>
                         </head>
                         <body style="height:100%">
-                            <div id="jsoneditor" style="height:100%"></div>
+                            <!-- Переключатель режимов: tree (по умолчанию, как было)
+                                 и code — на телефоне дерево на 100 КБ конфига
+                                 тяжело, а code рисует один текстовый редактор.
+                                 Кнопки — обычные HTML над редактором: у JSONEditor
+                                 своего переключателя нет. -->
+                            <div id="modebar">
+                                <button type="button" id="mode-tree" class="active">Tree</button>
+                                <button type="button" id="mode-code">Code</button>
+                            </div>
+                            <div id="jsoneditor"></div>
+
+                            <style>
+                                html, body { height: 100%; margin: 0; }
+                                body { display: flex; flex-direction: column; }
+                                #modebar { flex: 0 0 auto; display: flex; gap: 6px; padding: 6px 8px;
+                                           background: #f5f5f5; border-bottom: 1px solid #ddd; }
+                                #modebar button { flex: 1; padding: 8px 0; border: 1px solid #ccc; border-radius: 6px;
+                                                  background: #fff; font-size: 14px; }
+                                #modebar button.active { background: #2a6df4; color: #fff; border-color: #2a6df4; }
+                                #jsoneditor { flex: 1 1 auto; min-height: 0; }
+                                /* На тач-экране ручка drag видна всегда и крупнее:
+                                   JSONEditor сам её прячет до hover/selected, а hover на
+                                   телефоне нет. touch-action:none — чтобы жест по ручке
+                                   не скроллил страницу, а шёл в перетаскивание. */
+                                @media (pointer: coarse), (hover: none) {
+                                    div.jsoneditor-tree button.jsoneditor-dragarea {
+                                        visibility: visible !important;
+                                        min-width: 32px;
+                                        min-height: 32px;
+                                        touch-action: none;
+                                    }
+                                }
+                            </style>
 
                             <script>
                                 jQuery(function($) {
                                     var tg = window.Telegram.WebApp;
-                                    // create the editor
                                     const container = document.getElementById("jsoneditor")
-                                    const options = {}
-                                    const editor = new JSONEditor(container, options)
-                                    editor.set({$t})
-                                    tg.MainButton.show().setText('{$bot->i18n('save')}').onClick(function (e) {
+                                    // Режим помним между открытиями: на телефоне code
+                                    // удобнее, и каждый раз переключаться незачем.
+                                    let mode = 'tree';
+                                    try { mode = localStorage.getItem('vpnbot_editor_mode') || 'tree'; } catch (e) {}
+                                    if (mode !== 'code') mode = 'tree';
+                                    let editor;
+                                    const saveText = '{$bot->i18n('save')}';
+                                    const invalidText = '{$bot->i18n('invalid json')}';
+                                    function updateSaveButton() {
+                                        if (!editor) return;
+                                        try {
+                                            JSON.parse(editor.getText());
+                                            tg.MainButton.setText(saveText);
+                                        } catch (err) {
+                                            tg.MainButton.setText(invalidText);
+                                        }
+                                    }
+                                    const options = { mode: mode, onChange: updateSaveButton }
+                                    editor = new JSONEditor(container, options)
+                                    editor.set({$t});
+
+                                    // Touch-drag в tree-режиме: JSONEditor слушает
+                                    // mousedown/mousemove/mouseup, а на телефоне
+                                    // touch-событий у него нет. Переводим касание
+                                    // ручки .jsoneditor-dragarea в синтетические
+                                    // mouse-события — библиотека сама двигает узел.
+                                    // Точка с запятой выше обязательна: без неё JS
+                                    // читает следующую скобку как вызов результата
+                                    // editor.set() и падает до привязки кнопок.
+                                    ;(function () {
+                                        let drag = null;
+                                        function touchOf(list, id) {
+                                            for (let i = 0; i < list.length; i++) {
+                                                if (list[i].identifier === id) return list[i];
+                                            }
+                                            return list[0] || null;
+                                        }
+                                        function mouseEvt(type, x, y) {
+                                            const ev = new MouseEvent(type, {
+                                                bubbles: true,
+                                                cancelable: true,
+                                                view: window,
+                                                clientX: x,
+                                                clientY: y,
+                                                button: 0,
+                                                buttons: type === 'mouseup' ? 0 : 1
+                                            });
+                                            try {
+                                                Object.defineProperty(ev, 'pageX', { get: function () { return x + window.scrollX; } });
+                                                Object.defineProperty(ev, 'pageY', { get: function () { return y + window.scrollY; } });
+                                            } catch (err) {}
+                                            return ev;
+                                        }
+                                        container.addEventListener('touchstart', function (e) {
+                                            if (drag || e.touches.length !== 1) return;
+                                            const t = e.touches[0];
+                                            const target = e.target;
+                                            const handle = target && target.closest ? target.closest('.jsoneditor-dragarea') : null;
+                                            if (!handle) return;
+                                            e.preventDefault();
+                                            drag = {
+                                                id: t.identifier,
+                                                handle: handle,
+                                                userSelect: document.body.style.userSelect,
+                                                webkitUserSelect: document.body.style.webkitUserSelect
+                                            };
+                                            document.body.style.userSelect = 'none';
+                                            document.body.style.webkitUserSelect = 'none';
+                                            handle.dispatchEvent(mouseEvt('mousedown', t.clientX, t.clientY));
+                                        }, { passive: false });
+                                        container.addEventListener('touchmove', function (e) {
+                                            if (!drag) return;
+                                            const t = touchOf(e.touches, drag.id);
+                                            if (!t) return;
+                                            e.preventDefault();
+                                            window.dispatchEvent(mouseEvt('mousemove', t.clientX, t.clientY));
+                                        }, { passive: false });
+                                        function dragEnd(e) {
+                                            if (!drag) return;
+                                            const old = drag;
+                                            const t = touchOf(e.changedTouches, drag.id);
+                                            if (!t) {
+                                                drag = null;
+                                                document.body.style.userSelect = old.userSelect;
+                                                document.body.style.webkitUserSelect = old.webkitUserSelect;
+                                                return;
+                                            }
+                                            e.preventDefault();
+                                            drag = null;
+                                            document.body.style.userSelect = old.userSelect;
+                                            document.body.style.webkitUserSelect = old.webkitUserSelect;
+                                            window.dispatchEvent(mouseEvt('mouseup', t.clientX, t.clientY));
+                                        }
+                                        container.addEventListener('touchend', dragEnd, { passive: false });
+                                        container.addEventListener('touchcancel', dragEnd, { passive: false });
+                                    })();
+                                    function setMode(m) {
+                                        if (editor.getMode() === m) {
+                                            $('#mode-tree').toggleClass('active', m === 'tree');
+                                            $('#mode-code').toggleClass('active', m === 'code');
+                                            return;
+                                        }
+                                        // При переключении code → tree JSONEditor парсит
+                                        // текст и бросает исключение на битом JSON.
+                                        // Проверяем заранее: редактор тогда не
+                                        // остаётся наполовину пересозданным.
+                                        if (m === 'tree') {
+                                            try { JSON.parse(editor.getText()); }
+                                            catch (err) {
+                                                updateSaveButton();
+                                                return;
+                                            }
+                                        }
+                                        editor.setMode(m);
+                                        try { localStorage.setItem('vpnbot_editor_mode', m); } catch (e) {}
+                                        $('#mode-tree').toggleClass('active', m === 'tree');
+                                        $('#mode-code').toggleClass('active', m === 'code');
+                                        updateSaveButton();
+                                    }
+                                    $('#mode-tree').on('click', () => setMode('tree'));
+                                    $('#mode-code').on('click', () => setMode('code'));
+                                    setMode(mode);
+                                    tg.MainButton.show().setText(saveText).onClick(function (e) {
                                         var self = this;
                                         $.ajax({
                                             url: '/webapp$hash/save?' + tg.initData,

@@ -461,6 +461,10 @@ $i = [
         'en' => 'save',
         'ru' => 'сохранить',
     ],
+    'invalid json'  => [
+        'en' => 'invalid JSON',
+        'ru' => 'некорректный JSON',
+    ],
     'copy'  => [
         'en' => 'copy',
         'ru' => 'копировать',
