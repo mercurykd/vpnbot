@@ -2,6 +2,10 @@
 # и отправляет их в Loki. Метки Loki: service (роль контейнера), stream (stdout/stderr), job.
 data_dir = "/var/lib/vector"
 
+# GraphQL API/playground не используется — не держим его в памяти
+[api]
+enabled = false
+
 [sources.docker]
 type = "docker_logs"
 docker_host = "unix:///var/run/docker.sock"

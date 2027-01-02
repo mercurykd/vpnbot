@@ -332,6 +332,10 @@ services:
                 ipv4_address: 10.10.0.5
         cap_add:
             - NET_ADMIN
+        environment:
+            # Go-рантайм: мягкий лимит памяти (AdGuardHome написан на Go),
+            # фильтр-листов в конфиге нет, живая куча небольшая
+            GOMEMLIMIT: 48MiB
         entrypoint: ["/bin/sh", "/start_ad.sh"]
         logging: *default-logging
         ulimits: *default-ulimits
@@ -666,6 +670,12 @@ services:
         # permission denied. Поэтому запускаем от root (порт наружу не публикуется,
         # сеть только внутренняя docker)
         user: "0:0"
+        environment:
+            # Go-рантайм сам держит кучу под лимитом (GOMEMLIMIT): RSS перестаёт
+            # расти «про запас», GC отрабатывает раньше, чем контейнер упрётся
+            # в память хоста. Лимит мягкий — при нехватке Loki не падает, а чаще
+            # собирает мусор (расплата — немного CPU)
+            GOMEMLIMIT: 72MiB
         volumes:
             - ./config/loki.yaml:/etc/loki/loki.yaml:ro
             - loki:/loki
