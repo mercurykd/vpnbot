@@ -4,9 +4,12 @@ x-logging:
       options:
           # логи контейнеров больше не пишутся в ./logs: всё уходит в stdout/stderr,
           # docker хранит хвост (для `docker compose logs` и анализа из бота), а Vector
-          # забирает их через docker api и отправляет в Loki
-          max-size: "10m"
-          max-file: "3"
+          # забирает их через docker api и отправляет в Loki.
+          # хвост поменьше (5m x 2 вместо 10m x 3): Vector 0.64 не умеет чекпоинты для
+          # docker_logs и при каждом пересоздании контейнера перечитывает json-file
+          # с начала, дублируя всё в Loki — меньше хвост, меньше реплей
+          max-size: "5m"
+          max-file: "2"
 x-ulimits:
       &default-ulimits
       nofile:

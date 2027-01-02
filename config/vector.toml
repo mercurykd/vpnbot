@@ -26,9 +26,23 @@ source = '''
   .service = replace(to_string(.container_name) ?? "unknown", r'-.*', "")
 '''
 
+# шум, который не нужен в Loki: бот читает логи из docker api (ip_limit, IP-бан,
+# анализ IP — см. containerLogs()/analyzeXray() в app/bot.php), Loki — только
+# страница логов (app/webapp/loki-viewer.html), поэтому фильтр ничего не ломает.
+# рутинные INFO-строки telemt (handshake/refresh — самый шумный источник) отбрасываем,
+# ошибки и предупреждения оставляем
+[transforms.noise]
+type = "filter"
+inputs = ["prepare"]
+condition = '''
+  svc = to_string(.service) ?? ""
+  msg = to_string(.message) ?? ""
+  svc != "mtproto" || match(msg, r'(?i)(error|warn|fail|panic)')
+'''
+
 [sinks.loki]
 type = "loki"
-inputs = ["prepare"]
+inputs = ["noise"]
 # Loki поднимается первым в каскаде (loki -> vector -> php -> остальные), а если он ещё
 # не готов — Vector сам повторит отправку (retry), данные не теряются
 endpoint = "http://loki:3100"
@@ -47,7 +61,9 @@ job = "vpnbot"
 max_bytes = 1048576
 timeout_secs = 2
 
+# отбрасываемые события остаются в docker json-file (бот читает его напрямую),
+# поэтому лишние 4000 событий в памяти Vector держать незачем
 [sinks.loki.buffer]
 type = "memory"
-max_events = 5000
+max_events = 1000
 when_full = "drop_newest"
